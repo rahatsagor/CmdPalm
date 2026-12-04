@@ -69,6 +69,7 @@ export default defineConfig({
     },
   },
   test: {
+    pool: 'vmThreads',
     environment: 'happy-dom',
     include: ['test/**/*.test.ts'],
   },
