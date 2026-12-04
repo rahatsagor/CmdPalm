@@ -131,7 +131,7 @@ fn ca_matches_key(der: &[u8], key: &KeyPair) -> bool {
     rustls::sign::CertifiedKey::from_der(
         vec![pki_types::CertificateDer::from(der.to_vec())],
         key,
-        &rustls::crypto::ring::default_provider(),
+        &rustls::crypto::aws_lc_rs::default_provider(),
     )
     .and_then(|certified| certified.keys_match())
     .is_ok()
@@ -147,7 +147,7 @@ fn leaf_verifies(leaf: &[u8], ca: &[u8], names: &[String]) -> bool {
     }
     rustls::client::WebPkiServerVerifier::builder_with_provider(
         Arc::new(roots),
-        Arc::new(rustls::crypto::ring::default_provider()),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .build()
     .is_ok_and(|verifier| {
@@ -280,7 +280,7 @@ fn build_identity(dir: &Path, names: &[String], reissue: bool) -> Result<Identit
 
     let chain = vec![pki_types::CertificateDer::from(leaf_der), pki_types::CertificateDer::from(ca_der.clone())];
     let key = pki_types::PrivateKeyDer::Pkcs8(pki_types::PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
@@ -345,7 +345,7 @@ mod tests {
         roots.add(pki_types::CertificateDer::from(recovered.ca_der.clone())).unwrap();
         let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
             Arc::new(roots),
-            Arc::new(rustls::crypto::ring::default_provider()),
+            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
         )
         .build()
         .unwrap();

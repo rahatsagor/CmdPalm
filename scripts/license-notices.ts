@@ -13,7 +13,7 @@ function command(args: string[], cwd = root): string {
   return result.stdout.toString()
 }
 
-// Scan nested vendored code too: ring and AWS-LC carry several upstream
+// Scan nested vendored code too: AWS-LC carries several upstream
 // notices beyond their top-level license. Never follow symlinks.
 function noticeFiles(dir: string, licenseDirectory = false): string[] {
   const files: string[] = []
