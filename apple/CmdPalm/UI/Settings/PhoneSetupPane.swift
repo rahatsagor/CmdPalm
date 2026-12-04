@@ -28,12 +28,12 @@ struct PhoneSetupPane: View {
                 DescribedToggle(
                     "Allow pairing with a PIN",
                     detail: "Devices can pair by typing the six-digit PIN shown with the QR code. The PIN only works while it’s on screen here, and for a few minutes after. Scanning the QR code always works.",
-                    isOn: $preferences.allowPin
+                    isOn: $preferences.allowPin.grantedLocally(host)
                 )
                 DescribedToggle(
                     "Allow devices to ask to pair",
                     detail: "A device can ask for access without a code, and you approve it on this Mac.",
-                    isOn: $preferences.allowApproval
+                    isOn: $preferences.allowApproval.grantedLocally(host)
                 )
             }
 

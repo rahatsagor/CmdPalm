@@ -103,12 +103,13 @@ voice typing is unavailable rather than sent to a server.
 
 A paired device can do anything you can do with a keyboard and mouse, except
 approve access in CmdPalm itself: CmdPalm's approval prompts, and the settings
-that turn on screen mirroring or shell commands, ignore clicks and keys CmdPalm
-generates for a device. Approve them with this Mac's own trackpad, mouse or
-keyboard. If every paired device is yours, you can turn on **Let paired devices
-approve requests** in **Settings → Devices**; turning it on needs the Mac's own
-input. A device can still use other apps on the Mac, so pair only devices you
-trust. Beyond that:
+that turn on screen mirroring, shell commands, PIN pairing, pairing requests
+or connections through a local proxy, ignore clicks and keys CmdPalm generates
+for a device. Approve them with this Mac's own trackpad, mouse or keyboard.
+If every paired device is yours, you can turn on **Let paired devices approve
+requests** in **Settings → Devices**, which lets paired devices do all of
+this; turning it on needs the Mac's own input. A device can still use other
+apps on the Mac, so pair only devices you trust. Beyond that:
 
 - **Shell commands** from deck buttons are off until you allow them in
   **Settings → Deck**, and turning them on asks for confirmation.

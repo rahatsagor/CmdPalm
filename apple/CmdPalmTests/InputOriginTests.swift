@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import CmdPalm
 
@@ -52,5 +53,26 @@ import Testing
         #expect(!InputOrigin.currentIsFromCmdPalm)
         InputOrigin.current = { nil }
         #expect(!InputOrigin.currentIsFromCmdPalm)
+    }
+
+    @MainActor @Test func grantedLocallyOnlyTurnsOnWithAllowedInput() {
+        final class Value {
+            var on = false
+            var allowed = false
+        }
+        let value = Value()
+        let binding = Binding(get: { value.on }, set: { value.on = $0 }).grantedLocally { value.allowed }
+
+        binding.wrappedValue = true
+        #expect(!value.on)
+        value.on = true
+        binding.wrappedValue = false
+        #expect(!value.on)
+        value.allowed = true
+        binding.wrappedValue = true
+        #expect(value.on)
+        value.allowed = false
+        binding.wrappedValue = false
+        #expect(!value.on)
     }
 }

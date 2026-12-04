@@ -28,7 +28,7 @@ struct AdvancedPane: View {
                 DescribedToggle(
                     "Accept connections through a proxy on this Mac",
                     detail: "Only for a reverse proxy you run on this Mac, such as Caddy, nginx or a VPN’s HTTPS sharing. CmdPalm then believes the proxy about which device is connecting and whether the connection is encrypted. Leave this off otherwise.",
-                    isOn: $preferences.allowLocalProxy
+                    isOn: $preferences.allowLocalProxy.grantedLocally(host)
                 )
                 LabeledContent {
                     Button("Restart Server") { host.restart() }

@@ -22,9 +22,13 @@ enum InputOrigin {
 
 extension Binding where Value == Bool {
     /// Turning the value on needs input from this Mac; turning it off never does.
-    @MainActor func grantedLocally(_ host: HostController) -> Binding<Bool> {
+    @MainActor func grantedLocally(_ allowsGrant: @escaping @MainActor () -> Bool) -> Binding<Bool> {
         Binding(get: { wrappedValue }, set: { newValue in
-            if !newValue || host.allowsGrant() { wrappedValue = newValue }
+            if !newValue || allowsGrant() { wrappedValue = newValue }
         })
+    }
+
+    @MainActor func grantedLocally(_ host: HostController) -> Binding<Bool> {
+        grantedLocally { host.allowsGrant() }
     }
 }

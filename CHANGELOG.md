@@ -9,6 +9,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Turning on **Allow pairing with a PIN**, **Allow devices to ask to pair** or
+  **Accept connections through a proxy on this Mac** now needs the Mac's own
+  trackpad, mouse or keyboard; clicks and keys CmdPalm sends for a phone are
+  ignored. If you turned on **Let paired devices approve requests**, paired
+  devices can turn these on too.
+
 ### Mac app
 
 - CmdPalm is a little smaller because its security code now uses one crypto
