@@ -14,6 +14,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - CmdPalm is a little smaller because its security code now uses one crypto
   library instead of two.
 
+### Phone client
+
+- The phone app loads faster on slow connections because the Mac sends its
+  compressed files when the browser accepts them.
+
 ## [1.1.0] - 2026-11-27
 
 A phone can no longer approve its own access, and you can let paired devices

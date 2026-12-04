@@ -330,6 +330,10 @@ impl Request {
         self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
 
+    fn header_values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.headers.iter().filter(move |(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+
     /// Repeated lines are one comma-joined list, so the last line holds the
     /// entry added by the proxy that connected to us.
     fn last_header(&self, name: &str) -> Option<&str> {
@@ -838,9 +842,49 @@ const MISSING_CLIENT: &str = "<!doctype html><meta name=viewport content=\"width
 <body style=\"font:16px system-ui;padding:2rem\"><h1>CmdPalm</h1><p>The web client is missing from this build. \
 Run <code>bun run build</code> in <code>web/</code>.</p>";
 
+fn encoding_item(item: &str) -> (&str, bool) {
+    let mut parts = item.split(';');
+    let name = parts.next().unwrap_or_default().trim();
+    let mut accepted = true;
+    for parameter in parts {
+        let Some((name, value)) = parameter.split_once('=') else { continue };
+        if name.trim().eq_ignore_ascii_case("q") {
+            accepted = value.trim().parse::<f32>().is_ok_and(|q| q > 0.0);
+            break;
+        }
+    }
+    (name, accepted)
+}
+
+fn accepts_gzip<'a>(values: impl Iterator<Item = &'a str>) -> bool {
+    let mut gzip = None;
+    let mut wildcard = None;
+    for value in values {
+        for item in value.split(',') {
+            let (name, accepted) = encoding_item(item);
+            if name.eq_ignore_ascii_case("gzip") && gzip.is_none() {
+                gzip = Some(accepted);
+            } else if name == "*" && wildcard.is_none() {
+                wildcard = Some(accepted);
+            }
+        }
+    }
+    gzip.or(wildcard).unwrap_or(false)
+}
+
+fn compressible(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()).unwrap_or_default(),
+        "html" | "js" | "mjs" | "css" | "json" | "webmanifest" | "svg" | "txt"
+    )
+}
+
 async fn static_file(root: &str, request: &Request) -> Response {
     let root = Path::new(root);
     let not_found = || Response::text(404, "Not found");
+    if request.path.ends_with(".gz") {
+        return not_found();
+    }
     let file = match resolve_static(root, &request.path) {
         Ok(file) => file,
         Err(()) => return not_found(),
@@ -853,27 +897,44 @@ async fn static_file(root: &str, request: &Request) -> Response {
         Some(_) => return not_found(),
         None => (index, true),
     };
-    let Ok(metadata) = tokio::fs::metadata(&path).await else {
+    let mut gzip_name = path.as_os_str().to_os_string();
+    gzip_name.push(".gz");
+    let gzip_path = PathBuf::from(gzip_name);
+    let gzip = compressible(&path)
+        && accepts_gzip(request.header_values("accept-encoding"))
+        && tokio::fs::metadata(&gzip_path).await.map(|m| m.is_file()).unwrap_or(false);
+    let served_path = if gzip { &gzip_path } else { &path };
+    let Ok(metadata) = tokio::fs::metadata(served_path).await else {
         return if shell {
-            Response::new(200, "text/html; charset=utf-8", MISSING_CLIENT.as_bytes().to_vec())
+            let response = Response::new(200, "text/html; charset=utf-8", MISSING_CLIENT.as_bytes().to_vec());
+            if compressible(&path) { response.header("Vary", "Accept-Encoding") } else { response }
         } else {
             not_found()
         };
     };
     let modified =
         metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
-    let etag = format!("\"{:x}-{:x}\"", metadata.len(), modified);
+    let etag = format!("\"{:x}-{:x}{}\"", metadata.len(), modified, if gzip { "-gz" } else { "" });
     // The app shell can be served for a missing path under /assets/, and must
     // never be cached as if it were a hashed file.
     let hashed = !shell && request.path.starts_with("/assets/");
     let cache = if hashed { "public, max-age=31536000, immutable" } else { "no-cache" };
+    let vary = compressible(&path);
     if request.header("if-none-match") == Some(etag.as_str()) {
-        return Response::new(304, content_type(&path), Vec::new()).header("ETag", etag).header("Cache-Control", cache);
+        let response =
+            Response::new(304, content_type(&path), Vec::new()).header("ETag", etag).header("Cache-Control", cache);
+        return if vary { response.header("Vary", "Accept-Encoding") } else { response };
     }
-    match tokio::fs::read(&path).await {
+    match tokio::fs::read(served_path).await {
         Ok(body) => {
             let mut response =
                 Response::new(200, content_type(&path), body).header("ETag", etag).header("Cache-Control", cache);
+            if vary {
+                response = response.header("Vary", "Accept-Encoding");
+            }
+            if gzip {
+                response = response.header("Content-Encoding", "gzip");
+            }
             if path.file_name().is_some_and(|n| n == "sw.js") {
                 response = response.header("Service-Worker-Allowed", "/");
             }
@@ -886,6 +947,25 @@ async fn static_file(root: &str, request: &Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_accept_encoding_for_gzip() {
+        let one = |value: &str| accepts_gzip([value].into_iter());
+        assert!(one("gzip"));
+        assert!(one("GZIP"));
+        assert!(one("br, gzip;q=0.5"));
+        assert!(!one("gzip;q=0"));
+        assert!(!one("gzip; q=0.0"));
+        assert!(one("*"));
+        assert!(!one("*;q=0"));
+        assert!(!one("gzip;q=0, *"));
+        assert!(one("identity;q=0, *;q=0.5"));
+        assert!(!one("br, *;q=0"));
+        assert!(!one("identity"));
+        assert!(!accepts_gzip(std::iter::empty()));
+        assert!(accepts_gzip(["br", "gzip"].into_iter()));
+        assert!(!accepts_gzip(["gzip;q=0", "*"].into_iter()));
+    }
 
     #[test]
     fn parses_request_heads() {

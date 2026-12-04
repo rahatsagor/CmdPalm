@@ -160,6 +160,7 @@ fn fixture_with(paced: bool) -> Fixture {
     std::fs::create_dir_all(web.join("assets")).unwrap();
     std::fs::write(web.join("index.html"), "<!doctype html><title>CmdPalm</title>").unwrap();
     std::fs::write(web.join("assets/app-1234.js"), "console.log(1)").unwrap();
+    std::fs::write(web.join("assets/app-1234.js.gz"), b"compressed fixture bytes").unwrap();
     let config = HostConfig {
         port: 0,
         data_dir: dir.path().join("data").to_string_lossy().into(),
@@ -1091,6 +1092,79 @@ fn serves_the_web_client_and_guards_icons() {
         let info = get("/api/info").await;
         assert!(info.contains("\"name\":\"Test Mac\""));
         assert!(get("/cmdpalm.crt").await.starts_with("HTTP/1.1 200"));
+    });
+}
+
+#[test]
+fn serves_gzip_web_assets_only_when_accepted() {
+    let f = fixture();
+    f.rt.block_on(async {
+        let port = f.port;
+        let get = |path: &'static str, headers: String| async move {
+            let mut tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            tcp.write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n{headers}\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+            let mut out = Vec::new();
+            tcp.read_to_end(&mut out).await.unwrap();
+            let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (String::from_utf8_lossy(&out[..split]).into_owned(), out[split + 4..].to_vec())
+        };
+
+        let (gzip_head, gzip_body) = get("/assets/app-1234.js", "Accept-Encoding: gzip, br\r\n".into()).await;
+        assert!(gzip_head.starts_with("HTTP/1.1 200"), "{gzip_head}");
+        assert!(gzip_head.contains("Content-Encoding: gzip"));
+        assert!(gzip_head.contains("Content-Type: text/javascript; charset=utf-8"));
+        assert!(gzip_head.contains("Vary: Accept-Encoding"));
+        assert!(gzip_head.contains("Cache-Control: public, max-age=31536000, immutable"));
+        assert_eq!(gzip_body, b"compressed fixture bytes");
+        let gzip_etag = gzip_head
+            .split("\r\n")
+            .find_map(|line| line.strip_prefix("ETag: "))
+            .expect("gzip response has an ETag")
+            .to_string();
+
+        let (split_head, split_body) =
+            get("/assets/app-1234.js", "Accept-Encoding: br\r\nAccept-Encoding: gzip\r\n".into()).await;
+        assert!(split_head.contains("Content-Encoding: gzip"), "{split_head}");
+        assert_eq!(split_body, b"compressed fixture bytes");
+        let (star_head, star_body) = get("/assets/app-1234.js", "Accept-Encoding: identity;q=0, *\r\n".into()).await;
+        assert!(star_head.contains("Content-Encoding: gzip"), "{star_head}");
+        assert_eq!(star_body, b"compressed fixture bytes");
+
+        let (identity_head, identity_body) = get("/assets/app-1234.js", String::new()).await;
+        assert!(identity_head.starts_with("HTTP/1.1 200"), "{identity_head}");
+        assert!(identity_head.contains("Vary: Accept-Encoding"));
+        assert!(!identity_head.contains("Content-Encoding:"));
+        assert_eq!(identity_body, b"console.log(1)");
+        let identity_etag = identity_head
+            .split("\r\n")
+            .find_map(|line| line.strip_prefix("ETag: "))
+            .expect("identity response has an ETag");
+        assert_ne!(identity_etag, gzip_etag);
+
+        let (off_head, off_body) = get("/assets/app-1234.js", "Accept-Encoding: gzip;q=0\r\n".into()).await;
+        assert!(!off_head.contains("Content-Encoding:"));
+        assert_eq!(off_body, b"console.log(1)");
+
+        let (shell_head, shell_body) = get("/", "Accept-Encoding: gzip\r\n".into()).await;
+        assert!(shell_head.starts_with("HTTP/1.1 200"), "{shell_head}");
+        assert!(shell_head.contains("Vary: Accept-Encoding"));
+        assert!(!shell_head.contains("Content-Encoding:"));
+        assert_eq!(shell_body, b"<!doctype html><title>CmdPalm</title>");
+
+        let (direct_head, _) = get("/assets/app-1234.js.gz", "Accept-Encoding: gzip\r\n".into()).await;
+        assert!(direct_head.starts_with("HTTP/1.1 404"), "{direct_head}");
+
+        let (not_modified, empty) =
+            get("/assets/app-1234.js", format!("Accept-Encoding: gzip\r\nIf-None-Match: {gzip_etag}\r\n")).await;
+        assert!(not_modified.starts_with("HTTP/1.1 304"), "{not_modified}");
+        assert!(not_modified.contains("Vary: Accept-Encoding"));
+        assert!(not_modified.contains(&format!("ETag: {gzip_etag}")));
+        assert!(empty.is_empty());
     });
 }
 
