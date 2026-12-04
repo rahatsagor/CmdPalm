@@ -83,7 +83,7 @@ pub(crate) struct Voices {
 
 pub(crate) struct Shared {
     pub displays: crate::display::DisplayHub,
-    pub config: RwLock<HostConfig>,
+    pub config: RwLock<Arc<HostConfig>>,
     pub delegate: Arc<dyn HostDelegate>,
     pub engine: Mutex<Sender<Command>>,
     pub interrupts: Arc<Interrupts>,
@@ -132,7 +132,7 @@ impl Shared {
         engine.interrupts().set_shell_enabled(config.allow_shell);
         Self {
             displays: crate::display::DisplayHub::default(),
-            config: RwLock::new(config),
+            config: RwLock::new(Arc::new(config)),
             delegate,
             engine: Mutex::new(engine.sender()),
             interrupts: engine.interrupts(),
@@ -170,7 +170,7 @@ impl Shared {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn config(&self) -> HostConfig {
+    pub fn config(&self) -> Arc<HostConfig> {
         self.config.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
@@ -616,6 +616,7 @@ impl CoreHost {
     }
 
     pub fn update_config(&self, config: HostConfig) {
+        let config = Arc::new(config);
         let previous = self.shared.config();
         *self.shared.config.write().unwrap_or_else(|p| p.into_inner()) = config.clone();
         self.shared.housekeeping_wake.notify_one();
