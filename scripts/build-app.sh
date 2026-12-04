@@ -73,7 +73,7 @@ mkdir -p "$OUT"
 ditto "$DERIVED/Build/Products/$CONFIGURATION/CmdPalm.app" "$APP"
 
 if [[ "$CONFIGURATION" == Release ]]; then
-  # -S removes the debug map that embeds build-machine paths but keeps function names, so crash logs stay readable.
+  # -S removes the debug map, which lists every object file by absolute path, but keeps function names so crash logs stay readable.
   strip -S "$APP/Contents/MacOS/CmdPalm"
 fi
 

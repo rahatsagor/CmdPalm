@@ -8,14 +8,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 TARGET=aarch64-apple-darwin
 OUT="$ROOT/apple/Generated"
 
+source "$ROOT/scripts/remap-paths.sh"
+
 # Xcode runs build phases with a minimal PATH.
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 # Cargo reports paths through ~/.cargo's real location; when it is a symlink
 # uniffi-bindgen cannot match crate sources without this.
-if [[ -d "${CARGO_HOME:-$HOME/.cargo}" ]]; then
-  CARGO_HOME="$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd -P)"
-  export CARGO_HOME
+CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+if [[ -d "$CARGO_HOME" ]]; then
+  CARGO_HOME="$(cd "$CARGO_HOME" && pwd -P)"
 fi
+export CARGO_HOME
 
 if ! command -v cargo >/dev/null; then
   echo "error: cargo not found. Install Rust from https://rustup.rs" >&2
@@ -30,8 +33,27 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 # headers on a fresh build. The /usr/bin shims find the SDK through xcrun.
 export CC=/usr/bin/cc CXX=/usr/bin/c++
 
+# Panic messages embed source paths; keep the builder's home directory out of
+# the shipped app.
+SYSROOT="$(rustc --print sysroot 2>/dev/null || true)"
+REMAPPINGS=("$CARGO_HOME=/cargo")
+if [[ -n "$SYSROOT" ]]; then REMAPPINGS+=("$SYSROOT=/rust"); fi
+REMAPPINGS+=("$ROOT=/cmdpalm")
+
 cd "$ROOT"
-cargo build --locked --release --target "$TARGET" -p cmdpalm-core
+cargo_remapped "${REMAPPINGS[@]}" -- build --locked --release --target "$TARGET" -p cmdpalm-core
+
+STATIC="$ROOT/target/$TARGET/release/libcmdpalm_core.a"
+# Spaces or target-specific Rust flags can skip the remaps; warn instead of failing.
+if [[ -f "$STATIC" ]]; then
+  for mapping in "${REMAPPINGS[@]}"; do
+    from="${mapping%%=*}"
+    if LC_ALL=C grep -qF "$from/" "$STATIC"; then
+      echo "warning: the core still contains this computer's folder names ($from). Either the path contains a space, or Rust flags set for this target in a Cargo config or CARGO_TARGET_*_RUSTFLAGS replace build.rustflags; add the --remap-path-prefix flags there to remove them." >&2
+      break
+    fi
+  done
+fi
 
 LIB="$ROOT/target/$TARGET/release/libcmdpalm_core.dylib"
 STAMP="$OUT/.stamp"
