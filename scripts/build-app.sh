@@ -72,6 +72,11 @@ rm -rf "$APP"
 mkdir -p "$OUT"
 ditto "$DERIVED/Build/Products/$CONFIGURATION/CmdPalm.app" "$APP"
 
+if [[ "$CONFIGURATION" == Release ]]; then
+  # -S removes the debug map that embeds build-machine paths but keeps function names, so crash logs stay readable.
+  strip -S "$APP/Contents/MacOS/CmdPalm"
+fi
+
 # A stable signing identity keeps the Accessibility permission across
 # updates: macOS ties the permission to the signature, and ad-hoc signatures
 # change with every build.

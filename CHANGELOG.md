@@ -15,6 +15,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   library instead of two.
 - The license notices bundled with the app are much shorter because texts
   shared by many components are printed once instead of repeated.
+- The release download is smaller because debug symbols that embed
+  build-machine paths are removed.
 
 ### Phone client
 
