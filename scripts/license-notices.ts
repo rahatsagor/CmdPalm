@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+const separator = '\n\n' + '='.repeat(78) + '\n\n'
 
 function command(args: string[], cwd = root): string {
   const result = Bun.spawnSync(args, { cwd, stdout: 'pipe', stderr: 'pipe', maxBuffer: 64 * 1024 * 1024 })
@@ -24,10 +25,21 @@ function noticeFiles(dir: string, licenseDirectory = false): string[] {
   return files.sort()
 }
 
-function notices(name: string, version: string, license: string | null, dir: string, extra?: string | null): string {
+export interface LicenseText {
+  file: string
+  text: string
+}
+
+export interface PackageSection {
+  header: string
+  texts: LicenseText[]
+  provenance?: string
+}
+
+function notices(name: string, version: string, license: string | null, dir: string, extra?: string | null): PackageSection {
   const files = new Set(noticeFiles(dir))
   if (extra) files.add(resolve(dir, extra))
-  let provenance = ''
+  let provenance: string | undefined
   // Some workspace crates omit the repository's license in their published
   // tarball. These fallbacks are copied from that crate's exact VCS commit.
   if (!files.size) {
@@ -46,16 +58,15 @@ function notices(name: string, version: string, license: string | null, dir: str
   }
   if (!files.size) throw new Error(`No upstream license text found for ${name} ${version}. Add a versioned notice before shipping.`)
   const seen = new Set<string>()
-  const parts = [`${name} ${version}\nLicense: ${license ?? 'See upstream text'}\n`]
+  const texts: LicenseText[] = []
   for (const file of [...files].sort()) {
     const text = readFileSync(file, 'utf8').trim()
     if (!text || seen.has(text)) continue
     seen.add(text)
-    parts.push(`--- ${relative(dir, file)} ---\n${text}`)
+    texts.push({ file: relative(dir, file), text })
   }
-  if (!seen.size) throw new Error(`Empty upstream licenses for ${name} ${version}`)
-  if (provenance) parts.push(`Upstream source provenance:\n${provenance}`)
-  return parts.join('\n\n')
+  if (!texts.length) throw new Error(`Empty upstream licenses for ${name} ${version}`)
+  return { header: `${name} ${version}\nLicense: ${license ?? 'See upstream text'}\n`, texts, ...(provenance ? { provenance } : {}) }
 }
 
 interface CargoPackage { id: string; name: string; version: string; authors: string[]; license: string | null; license_file: string | null; manifest_path: string }
@@ -65,7 +76,7 @@ interface Metadata {
   resolve: { nodes: { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] }[] }
 }
 
-function rustNotices(): string[] {
+function rustNotices(): PackageSection[] {
   const metadata = JSON.parse(command(['cargo', 'metadata', '--locked', '--offline', '--format-version', '1', '--filter-platform', 'aarch64-apple-darwin'])) as Metadata
   const core = metadata.packages.find((pkg) => pkg.name === 'cmdpalm-core')
   if (!core) throw new Error('Missing cmdpalm-core metadata')
@@ -81,11 +92,17 @@ function rustNotices(): string[] {
   visit(core.id)
   return metadata.packages.filter((pkg) => included.has(pkg.id) && !metadata.workspace_members.includes(pkg.id))
     .sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`, 'en'))
-    .map((pkg) => `Source: https://crates.io/crates/${pkg.name}/${pkg.version}\nAuthors listed by upstream: ${pkg.authors.join(', ')}\n\n${notices(pkg.name, pkg.version, pkg.license, dirname(pkg.manifest_path), pkg.license_file)}`)
+    .map((pkg) => {
+      const section = notices(pkg.name, pkg.version, pkg.license, dirname(pkg.manifest_path), pkg.license_file)
+      return {
+        ...section,
+        header: `Source: https://crates.io/crates/${pkg.name}/${pkg.version}\nAuthors listed by upstream: ${pkg.authors.join(', ')}\n\n${section.header}`,
+      }
+    })
 }
 
 interface BunLicense { name: string; versions: string[]; paths: string[]; license: string }
-function webNotices(): string[] {
+function webNotices(): PackageSection[] {
   const licenses = JSON.parse(command(['bun', 'pm', 'licenses', '--prod', '--json'], join(root, 'web'))) as Record<string, BunLicense[]>
   const packages = Object.values(licenses).flat().map((pkg) => ({ name: pkg.name, path: pkg.paths[0]! }))
   // Tailwind's preflight CSS and Vite's preload helper are emitted into the
@@ -93,7 +110,8 @@ function webNotices(): string[] {
   for (const name of ['tailwindcss', 'vite']) packages.push({ name, path: join(root, 'web/node_modules', name) })
   return packages.sort((a, b) => a.name.localeCompare(b.name, 'en')).map((pkg) => {
     const manifest = JSON.parse(readFileSync(join(pkg.path, 'package.json'), 'utf8')) as { name: string; version: string; license: string }
-    return `Source: https://www.npmjs.com/package/${manifest.name}/v/${manifest.version}\n\n${notices(manifest.name, manifest.version, manifest.license, pkg.path)}`
+    const section = notices(manifest.name, manifest.version, manifest.license, pkg.path)
+    return { ...section, header: `Source: https://www.npmjs.com/package/${manifest.name}/v/${manifest.version}\n\n${section.header}` }
   })
 }
 
@@ -105,14 +123,64 @@ function sparkleNotices(): string {
   return `Sparkle ${version}\nSource: https://github.com/sparkle-project/Sparkle/blob/${version}/LICENSE\n\n${readFileSync(file, 'utf8').trim()}`
 }
 
-const output = process.argv[2]
-if (!output) throw new Error('Usage: bun scripts/license-notices.ts <output.txt>')
-const sections = [
-  'CmdPalm licenses and third-party notices\n\nGenerated from resolved dependency sources. Includes build dependencies of the Rust core and web packages whose code may be included in the client. The presence of a notice does not mean every component is shipped.',
-  `CmdPalm\nSource: https://github.com/rahatsagor/CmdPalm\nLicense: AGPL-3.0-only\n\n${readFileSync(join(root, 'LICENSE'), 'utf8').trim()}`,
-  sparkleNotices(), ...rustNotices(), ...webNotices(),
-  `Standard MIT license form referenced by the objc2 upstream notices\nSource: https://spdx.org/licenses/MIT.txt\nThe MIT option is used for these crates. Upstream author information and licensing policies appear in their individual notices above.\n\n${readFileSync(join(root, 'packaging/licenses/standard/MIT.txt'), 'utf8').trim()}`,
-]
-mkdirSync(dirname(resolve(output)), { recursive: true })
-writeFileSync(output, `${sections.join('\n\n' + '='.repeat(78) + '\n\n')}\n`)
-console.log(`Wrote ${sections.length - 3} dependency notices to ${output}`)
+export function renderLicenseNotices(leadingSections: string[], packageSections: PackageSection[], trailingSection: string): string {
+  const uses = new Map<string, Set<number>>()
+  packageSections.forEach((section, packageIndex) => {
+    for (const { text } of section.texts) {
+      const packages = uses.get(text) ?? new Set<number>()
+      packages.add(packageIndex)
+      uses.set(text, packages)
+    }
+  })
+  const sharedNumbers = new Map<string, number>()
+  const sharedTexts: string[] = []
+  for (const [text, packages] of uses) {
+    if (packages.size >= 2) {
+      sharedNumbers.set(text, sharedTexts.length + 1)
+      sharedTexts.push(text)
+    }
+  }
+
+  const renderedPackages = packageSections.map((section) => {
+    const parts = [section.header]
+    for (const { file, text } of section.texts) {
+      const shared = sharedNumbers.get(text)
+      parts.push(
+        shared
+          ? `--- ${file} ---\nShared license text ${shared}, printed in full near the end of this file.`
+          : `--- ${file} ---\n${text}`,
+      )
+    }
+    if (section.provenance) parts.push(`Upstream source provenance:\n${section.provenance}`)
+    return parts.join('\n\n')
+  })
+
+  const sections = [...leadingSections, ...renderedPackages]
+  if (sharedTexts.length) {
+    const parts = [
+      'Shared license texts\n\nEach text below applies verbatim to every component above that refers to it by number.',
+    ]
+    sharedTexts.forEach((text, index) => parts.push(`--- Shared license text ${index + 1} ---\n${text}`))
+    sections.push(parts.join('\n\n'))
+  }
+  sections.push(trailingSection)
+  return `${sections.join(separator)}\n`
+}
+
+if (import.meta.main) {
+  const output = process.argv[2]
+  if (!output) throw new Error('Usage: bun scripts/license-notices.ts <output.txt>')
+  const packageSections = [...rustNotices(), ...webNotices()]
+  const rendered = renderLicenseNotices(
+    [
+      'CmdPalm licenses and third-party notices\n\nGenerated from resolved dependency sources. Includes build dependencies of the Rust core and web packages whose code may be included in the client. The presence of a notice does not mean every component is shipped. When the same license text applies to more than one component, it is printed once near the end of this file, and the component notices refer to it by number.',
+      `CmdPalm\nSource: https://github.com/rahatsagor/CmdPalm\nLicense: AGPL-3.0-only\n\n${readFileSync(join(root, 'LICENSE'), 'utf8').trim()}`,
+      sparkleNotices(),
+    ],
+    packageSections,
+    `Standard MIT license form referenced by the objc2 upstream notices\nSource: https://spdx.org/licenses/MIT.txt\nThe MIT option is used for these crates. Upstream author information and licensing policies appear in their individual notices above.\n\n${readFileSync(join(root, 'packaging/licenses/standard/MIT.txt'), 'utf8').trim()}`,
+  )
+  mkdirSync(dirname(resolve(output)), { recursive: true })
+  writeFileSync(output, rendered)
+  console.log(`Wrote ${packageSections.length + 1} dependency notices to ${output}`)
+}

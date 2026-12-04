@@ -13,6 +13,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - CmdPalm is a little smaller because its security code now uses one crypto
   library instead of two.
+- The license notices bundled with the app are much shorter because texts
+  shared by many components are printed once instead of repeated.
 
 ### Phone client
 
