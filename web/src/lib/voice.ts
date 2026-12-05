@@ -26,8 +26,6 @@ let starting = false
 let generation = 0
 let finishing: Promise<void> | null = null
 let cancelFinishing: (() => void) | undefined
-/** Whether the Mac is dictating for this page. Its last update for a dictation
- * already stopped here can arrive after the next start, and must not end it. */
 
 export function voiceSupported(): boolean {
   return window.isSecureContext && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== 'undefined'

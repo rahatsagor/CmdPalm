@@ -727,14 +727,14 @@ final class DisplayCapture: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             self.keyframeWorkQueued = true
             // A changing desktop normally supplies the next frame itself.
             // Reuse the cached surface only if it remains idle for a moment.
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(50)) { self.encodeLatestKeyframe() }
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in self?.encodeLatestKeyframe() }
         }
     }
 
     private func encodeLatestKeyframe() {
         guard gate.contains(generation), !flags.withLock({ $0.stopped }), let latestImage else { keyframeWorkQueued = false; return }
         if flags.withLock({ $0.encoding }) {
-            queue.asyncAfter(deadline: .now() + .milliseconds(16)) { self.encodeLatestKeyframe() }
+            queue.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in self?.encodeLatestKeyframe() }
             return
         }
         keyframeWorkQueued = false

@@ -1121,6 +1121,7 @@ fn serves_gzip_web_assets_only_when_accepted() {
         assert!(gzip_head.contains("Vary: Accept-Encoding"));
         assert!(gzip_head.contains("Cache-Control: public, max-age=31536000, immutable"));
         assert_eq!(gzip_body, b"compressed fixture bytes");
+        assert!(gzip_head.contains(&format!("Content-Length: {}", gzip_body.len())));
         let gzip_etag = gzip_head
             .split("\r\n")
             .find_map(|line| line.strip_prefix("ETag: "))
@@ -1159,12 +1160,24 @@ fn serves_gzip_web_assets_only_when_accepted() {
         let (direct_head, _) = get("/assets/app-1234.js.gz", "Accept-Encoding: gzip\r\n".into()).await;
         assert!(direct_head.starts_with("HTTP/1.1 404"), "{direct_head}");
 
-        let (not_modified, empty) =
-            get("/assets/app-1234.js", format!("Accept-Encoding: gzip\r\nIf-None-Match: {gzip_etag}\r\n")).await;
-        assert!(not_modified.starts_with("HTTP/1.1 304"), "{not_modified}");
-        assert!(not_modified.contains("Vary: Accept-Encoding"));
-        assert!(not_modified.contains(&format!("ETag: {gzip_etag}")));
-        assert!(empty.is_empty());
+        for condition in [
+            format!("If-None-Match: {gzip_etag}\r\n"),
+            format!("If-None-Match: {identity_etag}, W/{gzip_etag}\r\n"),
+            format!("If-None-Match: {identity_etag}\r\nIf-None-Match: W/{gzip_etag}\r\n"),
+            "If-None-Match: *\r\n".into(),
+        ] {
+            let (not_modified, empty) =
+                get("/assets/app-1234.js", format!("Accept-Encoding: gzip\r\n{condition}")).await;
+            assert!(not_modified.starts_with("HTTP/1.1 304"), "{not_modified}");
+            assert!(not_modified.contains("Vary: Accept-Encoding"));
+            assert!(not_modified.contains(&format!("ETag: {gzip_etag}")));
+            assert!(!not_modified.contains("Content-Length:"));
+            assert!(empty.is_empty());
+        }
+
+        let (other_encoding, body) = get("/assets/app-1234.js", format!("If-None-Match: W/{gzip_etag}\r\n")).await;
+        assert!(other_encoding.starts_with("HTTP/1.1 200"), "{other_encoding}");
+        assert_eq!(body, b"console.log(1)");
     });
 }
 

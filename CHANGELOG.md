@@ -29,6 +29,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - The phone app loads faster on slow connections because the Mac sends its
   compressed files when the browser accepts them.
+- When a browser or proxy checks several cached versions of a phone app file,
+  the Mac skips resending it if one matches.
 
 ## [1.1.0] - 2026-11-27
 

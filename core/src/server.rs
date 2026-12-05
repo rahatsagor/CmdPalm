@@ -1,6 +1,7 @@
 //! The local server: one port that speaks HTTP and HTTPS, serves the web
 //! client and app icons, and upgrades `/ws` to the control WebSocket.
 
+use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -518,16 +519,20 @@ async fn write_response<S: AsyncWrite + Unpin>(
     head_only: bool,
     keep_alive: bool,
 ) -> std::io::Result<()> {
+    let not_modified = response.status == 304;
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\n\
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nConnection: {}\r\n\
 X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\
 Content-Security-Policy: {CSP}\r\n",
         response.status,
         reason(response.status),
         response.content_type,
-        response.body.len(),
         if keep_alive { "keep-alive" } else { "close" },
     );
+    // A 304's Content-Length would describe the full representation.
+    if !not_modified {
+        write!(head, "Content-Length: {}\r\n", response.body.len()).expect("writing to a String cannot fail");
+    }
     for (name, value) in &response.headers {
         head.push_str(name);
         head.push_str(": ");
@@ -537,7 +542,7 @@ Content-Security-Policy: {CSP}\r\n",
     head.push_str("\r\n");
     timeout(WRITE_TIMEOUT, async {
         stream.write_all(head.as_bytes()).await?;
-        if !head_only && response.status != 304 {
+        if !head_only && !not_modified {
             stream.write_all(&response.body).await?;
         }
         stream.flush().await
@@ -872,6 +877,31 @@ fn accepts_gzip<'a>(values: impl Iterator<Item = &'a str>) -> bool {
     gzip.or(wildcard).unwrap_or(false)
 }
 
+/// `If-None-Match` uses weak comparison and may list several tags, as a
+/// browser or proxy holding more than one cached copy sends.
+fn etag_matches<'a>(mut values: impl Iterator<Item = &'a str>, etag: &str) -> bool {
+    let Some(first) = values.next() else { return false };
+    if first.trim_matches([' ', '\t']) == "*" {
+        return values.next().is_none();
+    }
+
+    std::iter::once(first).chain(values).any(|value| {
+        let mut quoted = false;
+        value
+            .split(|ch| {
+                // A comma inside an opaque tag is part of the tag.
+                if ch == '"' {
+                    quoted = !quoted;
+                }
+                ch == ',' && !quoted
+            })
+            .any(|tag| {
+                let tag = tag.trim_matches([' ', '\t']);
+                tag.strip_prefix("W/").unwrap_or(tag) == etag
+            })
+    })
+}
+
 fn compressible(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|e| e.to_str()).unwrap_or_default(),
@@ -920,7 +950,7 @@ async fn static_file(root: &str, request: &Request) -> Response {
     let hashed = !shell && request.path.starts_with("/assets/");
     let cache = if hashed { "public, max-age=31536000, immutable" } else { "no-cache" };
     let vary = compressible(&path);
-    if request.header("if-none-match") == Some(etag.as_str()) {
+    if etag_matches(request.header_values("if-none-match"), &etag) {
         let response =
             Response::new(304, content_type(&path), Vec::new()).header("ETag", etag).header("Cache-Control", cache);
         return if vary { response.header("Vary", "Accept-Encoding") } else { response };
@@ -947,6 +977,23 @@ async fn static_file(root: &str, request: &Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_listed_and_weak_entity_tags() {
+        let tag = "\"1a-2b\"";
+        assert!(etag_matches(["\"1a-2b\""].into_iter(), tag));
+        assert!(etag_matches(["W/\"1a-2b\""].into_iter(), tag));
+        assert!(etag_matches(["\"old\", \"1a-2b\""].into_iter(), tag));
+        assert!(etag_matches(["\"old\"", "\"1a-2b\""].into_iter(), tag));
+        assert!(etag_matches(["*"].into_iter(), tag));
+        assert!(etag_matches([r#""old,tag", W/"1a-2b""#].into_iter(), tag));
+        assert!(!etag_matches([r#""old,*,tag""#].into_iter(), tag));
+        assert!(!etag_matches([r#""old", *"#].into_iter(), tag));
+        assert!(!etag_matches(["\"old\"", "*"].into_iter(), tag));
+        assert!(!etag_matches(["W/W/\"1a-2b\""].into_iter(), tag));
+        assert!(!etag_matches(["\"1a-2b-gz\""].into_iter(), tag));
+        assert!(!etag_matches(std::iter::empty(), tag));
+    }
 
     #[test]
     fn parses_accept_encoding_for_gzip() {
