@@ -11,6 +11,7 @@ let overlay: VueWrapper | undefined
 beforeEach(async () => {
   vi.useFakeTimers()
   vi.stubGlobal('WebSocket', FakeSocket)
+  vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')))
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: false })
@@ -114,6 +115,52 @@ describe('display preferences while viewing', () => {
     expect(PreviewPeer.all[1]!.closed).toBe(true)
     expect(lastSocket().sent.filter(message => message.t === 'displayStart').map(message => message.quality)).toEqual(['auto', 'sharp', 'battery'])
     expect(document.querySelector('[role="dialog"][aria-label="Display options"]')).toBeNull()
+  })
+})
+
+describe('floating display', () => {
+  it.each(['stop', 'background'] as const)('preserves the peer across tabs and closes it on %s', async (stop) => {
+    PreviewPeer.all = []
+    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
+    const { settings } = await import('../src/lib/settings')
+    const { default: App } = await import('../src/App.vue')
+    const { default: DisplayView } = await import('../src/views/DisplayView.vue')
+    settings.tab = 'display'
+    settings.displayId = 'primary'
+    const socket = lastSocket()
+    vi.spyOn(connection, 'connect').mockImplementation(() => {})
+    wrapper = mount(App, { attachTo: document.querySelector('#mount')!, global: { stubs: { ConnectView: true } } })
+    await flushPromises()
+    const display = wrapper.getComponent(DisplayView)
+    viewing.screen.displays = [{ id: 'primary', name: 'Test display', width: 1920, height: 1080, main: true }]
+    await viewing.startViewing()
+    viewing.screen.status = 'live'
+    await nextTick()
+    const media = display.get('video').element
+    await display.get('button[aria-label="Keep preview on other tabs"]').trigger('click')
+
+    settings.tab = 'deck'
+    await flushPromises()
+    expect(wrapper.get('[aria-label="Floating Mac display"]').get('video').element).toBe(media)
+    expect(PreviewPeer.all).toHaveLength(1)
+    expect(PreviewPeer.all[0]!.closed).toBe(false)
+
+    await wrapper.get('button[aria-label="Expand display preview"]').trigger('click')
+    expect(settings.tab).toBe('display')
+    expect(wrapper.getComponent(DisplayView).get('video').element).toBe(media)
+    settings.tab = 'trackpad'
+    await nextTick()
+
+    if (stop === 'stop') {
+      await wrapper.get('button[aria-label="Stop floating preview"]').trigger('click')
+    } else {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+    }
+    expect(wrapper.findComponent(DisplayView).exists()).toBe(false)
+    expect(PreviewPeer.all[0]!.closed).toBe(true)
+    expect(socket.sent.filter((message) => message.t === 'displayStop')).toHaveLength(1)
   })
 })
 

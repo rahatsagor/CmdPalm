@@ -362,8 +362,9 @@ Capture buffers and encoded-frame queues are bounded. Capture is scaled to
 the requested quality and negotiated H.264 level; bandwidth feedback adjusts
 bitrate and frame rate. The sender begins at an IDR, and drops before encoding
 or recovers at an IDR after an encoded queue discontinuity. The phone tears
-down its peer and clears the video on deactivation, hiding, or disconnect,
-including when Vue keeps the page cached. Resuming requires another View tap.
+down its peer and clears the video on deactivation, hiding, or disconnect.
+Pinning the preview lets the same viewer stay active on other CmdPalm tabs
+while the page is visible. After stopping, the phone requires another View tap.
 
 HD text (`original`) uses an ordered reliable data channel named
 `cmdpalm.original`, protected by DTLS. The host captures RGB pictures at up to

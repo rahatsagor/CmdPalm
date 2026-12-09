@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LocateFixed, Maximize, Minimize, Monitor, Play, RefreshCw, RotateCcw, Settings2, Square, ZoomIn, ZoomOut } from '@lucide/vue'
+import { LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcw, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import DisplayPreferences from '@/components/DisplayPreferences.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
@@ -11,6 +11,9 @@ import { releaseAll } from '@/lib/input'
 import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing } from '@/lib/screen'
 import { settings } from '@/lib/settings'
 import KeyboardView from './KeyboardView.vue'
+
+const props = defineProps<{ floating?: boolean; pinned?: boolean }>()
+const emit = defineEmits<{ 'update:pinned': [pinned: boolean]; expand: [] }>()
 
 const video = ref<HTMLVideoElement>()
 const picture = ref<HTMLCanvasElement>()
@@ -153,7 +156,22 @@ onBeforeUnmount(() => {
 
 function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; pointers.clear(); gesture = undefined }
 watch(() => [settings.displayId, settings.displayQuality], () => { stopViewing(); resetZoom() }, { flush: 'sync' })
-watch(() => screen.status, status => { if (status !== 'live') resetZoom(); if (!streaming.value) leaveFullscreen() })
+watch(() => screen.status, (status) => {
+  if (status !== 'live') resetZoom()
+  if (!streaming.value) {
+    leaveFullscreen()
+    if (props.pinned) emit('update:pinned', false)
+  }
+})
+watch(() => props.floating, (floating) => {
+  if (floating) {
+    options.value = false
+    leaveFullscreen(false)
+    pointers.clear()
+    gesture = undefined
+  }
+  void nextTick(clampPan)
+})
 watch(fullView, () => { void nextTick(clampPan) })
 watch(() => [settings.displayControls, settings.displaySplit], () => { void nextTick(clampPan) })
 
@@ -176,6 +194,7 @@ function clampPan() {
   const height = screen.original ? picture.value?.height : video.value?.videoHeight
   media.width = width || 0
   media.height = height || 0
+  if (props.floating) return
   if (!element || !width || !height) { pan.x = 0; pan.y = 0; return }
   if (zoom.value > maxZoom.value) zoom.value = maxZoom.value
   const fit = Math.min(element.clientWidth / width, element.clientHeight / height)
@@ -194,7 +213,7 @@ function beginGesture() {
   else gesture = undefined
 }
 function down(event: PointerEvent) {
-  if (!live.value || (event.target as HTMLElement).closest('button')) return
+  if (props.floating || !live.value || (event.target as HTMLElement).closest('button')) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   beginGesture()
@@ -227,8 +246,13 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col gap-2 px-2 pt-1 pb-2">
-    <div class="flex shrink-0 items-center gap-1.5">
+  <div
+    class="flex min-h-0 flex-col"
+    :class="floating
+      ? 'absolute right-3 bottom-3 z-[9] aspect-video w-[min(48vw,240px)] min-w-32 overflow-hidden rounded-2xl border border-line-strong bg-black shadow-xl'
+      : 'h-full gap-2 px-2 pt-1 pb-2'"
+  >
+    <div v-if="!floating" class="flex shrink-0 items-center gap-1.5">
       <Monitor :size="19" class="ml-1 shrink-0 text-muted" aria-hidden="true" />
       <select
         v-if="screen.displays.length > 1 || (screen.displays.length && !display)"
@@ -261,9 +285,19 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
         :disabled="!display || screen.status === 'loading' || connection.paused || connection.status !== 'connected'"
         @click="startViewing"
       ><Play :size="15" />View</button>
+      <button
+        v-if="live"
+        type="button"
+        class="grid size-11 shrink-0 place-items-center rounded-xl"
+        :class="pinned ? 'bg-accent-soft text-accent' : 'text-muted active:bg-surface-3'"
+        aria-label="Keep preview on other tabs"
+        :title="pinned ? 'Unpin floating preview' : 'Keep preview on other tabs'"
+        :aria-pressed="Boolean(pinned)"
+        @click="emit('update:pinned', !pinned)"
+      ><Pin :size="18" /></button>
     </div>
 
-    <div class="flex shrink-0 items-center gap-2">
+    <div v-if="!floating" class="flex shrink-0 items-center gap-2">
       <Segmented
         v-model="mode"
         class="min-w-0 flex-1 py-0!"
@@ -281,10 +315,10 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
         ref="displayArea"
         tabindex="-1"
         role="region"
-        :aria-label="fullView ? 'Fullscreen Mac display' : 'Mac display preview'"
+        :aria-label="floating ? 'Floating Mac display' : fullView ? 'Fullscreen Mac display' : 'Mac display preview'"
         class="display-preview relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-black"
         :class="fullView ? 'fixed! inset-0 z-[100] px-2 pt-[calc(env(safe-area-inset-top)+52px)] pb-[env(safe-area-inset-bottom)]' : 'rounded-2xl'"
-        :style="fullView ? undefined : previewStyle"
+        :style="floating ? { flex: '1 1 0%' } : fullView ? undefined : previewStyle"
       >
         <div v-if="fullView" class="absolute inset-x-2 top-[env(safe-area-inset-top)] flex h-12 items-center justify-between gap-2 text-white">
           <span class="min-w-0 truncate px-2 text-[13px]">{{ display?.name }}{{ screen.original ? ' · HD text · lossless' : '' }}</span>
@@ -310,7 +344,7 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
           disablepictureinpicture
           class="h-full w-full object-contain"
           :class="{ 'opacity-0': !live }"
-          :style="{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+          :style="floating ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
           aria-label="Live view of the selected Mac display"
           @loadedmetadata="clampPan"
         />
@@ -320,10 +354,10 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
           role="img"
           aria-label="Lossless HD view of the selected Mac display"
           class="h-full w-full object-contain"
-          :style="{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+          :style="floating ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
           @load="clampPan"
         />
-        <div v-if="!live" class="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto px-5 py-3 text-center text-[#d7dce2]" role="status" aria-live="polite">
+        <div v-if="!live && !floating" class="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto px-5 py-3 text-center text-[#d7dce2]" role="status" aria-live="polite">
           <Monitor :size="28" :class="{ 'animate-pulse': screen.status === 'connecting' || screen.status === 'loading' }" class="shrink-0 opacity-50" aria-hidden="true" />
           <p class="max-w-sm text-[13px] leading-relaxed">{{ placeholder }}</p>
           <template v-if="screen.canRequest && connection.status === 'connected' && !connection.paused">
@@ -333,9 +367,17 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
           </template>
           <button v-if="screen.needsPlay" type="button" class="flex min-h-11 items-center gap-2 rounded-full bg-accent px-4 text-[13px] font-semibold text-accent-text" @click="playViewing"><Play :size="16" />Show display</button>
         </div>
-        <p v-if="live && screen.message" class="absolute top-2 right-2 left-2 rounded-lg bg-black/75 px-3 py-2 text-center text-[12px] text-white" role="status">{{ screen.message }}</p>
+        <p v-if="live && screen.message && !floating" class="absolute top-2 right-2 left-2 rounded-lg bg-black/75 px-3 py-2 text-center text-[12px] text-white" role="status">{{ screen.message }}</p>
+        <template v-if="floating">
+          <button type="button" class="absolute inset-0 text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent" aria-label="Expand display preview" @click="emit('expand')">
+            <Maximize :size="17" class="absolute bottom-2 left-2 size-8 rounded-lg bg-black/75 p-2" />
+          </button>
+          <button type="button" class="absolute top-0 right-0 grid size-11 place-items-center text-white" aria-label="Stop floating preview" @click="stopViewing()">
+            <X :size="18" class="size-8 rounded-lg bg-black/75 p-1.5" />
+          </button>
+        </template>
         </div>
-        <div v-if="live && !compactPreview" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
+        <div v-if="live && !compactPreview && !floating" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
           <button
             type="button"
             class="flex min-h-11 items-center gap-1.5 rounded-xl bg-black/70 px-2.5 text-[12px] text-white disabled:opacity-40"
@@ -351,10 +393,10 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
         </div>
       </div>
 
-      <TrackpadSurface v-if="settings.displayControls === 'trackpad'" class="min-h-0 min-w-0 flex-1" :edge="!wide || settings.scrollStripSide === 'right'">
+      <TrackpadSurface v-if="!floating && settings.displayControls === 'trackpad'" class="min-h-0 min-w-0 flex-1" :edge="!wide || settings.scrollStripSide === 'right'">
         <ScrollRail v-if="settings.scrollStrip !== 'off'" />
       </TrackpadSurface>
-      <KeyboardView v-else-if="settings.displayControls === 'keyboard'" embedded :compact="controlsHeight < 240" class="min-h-0 min-w-0 flex-1" />
+      <KeyboardView v-else-if="!floating && settings.displayControls === 'keyboard'" embedded :compact="controlsHeight < 240" class="min-h-0 min-w-0 flex-1" />
     </div>
 
     <Sheet v-if="options" title="Display options" @close="options = false">
