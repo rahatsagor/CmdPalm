@@ -14,7 +14,11 @@ import { settings } from '@/lib/settings'
 const filter = ref<'running' | 'all'>('running')
 const query = ref('')
 const menu = ref<AppEntry | null>(null)
-const destination = ref<{ id: number; displays?: DisplayInfo[]; message?: string; moving?: boolean } | null>(null)
+const destination = ref<{ id: number; displays?: DisplayInfo[]; currentDisplayId?: string; message?: string; moving?: boolean } | null>(null)
+const otherDisplays = computed(() => {
+  const picker = destination.value
+  return picker?.displays?.filter((display) => display.id !== picker.currentDisplayId) ?? []
+})
 let requestId = 0
 let listTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -33,11 +37,11 @@ function openMenu(app: AppEntry) {
   menu.value = app
 }
 
-function chooseDestination() {
+function chooseDestination(app: AppEntry) {
   closeDestinations()
   const id = ++requestId
   destination.value = { id }
-  if (!send({ t: 'windowDisplays', id })) {
+  if (!send({ t: 'windowDisplays', id, appId: app.id })) {
     destination.value.message = 'Not connected to the Mac.'
     return
   }
@@ -50,6 +54,7 @@ const offDestinations = onMessage((message) => {
   if (message.t !== 'windowDisplays' || destination.value?.id !== message.id) return
   clearTimeout(listTimer)
   destination.value.displays = message.displays
+  destination.value.currentDisplayId = message.currentDisplayId
   destination.value.message = message.message
 })
 
@@ -183,7 +188,7 @@ function onClick(app: AppEntry, event: MouseEvent) {
         <p v-else-if="destination.displays.length < 2" class="px-1 py-2 text-[14px] text-muted" role="status">Connect another display to move this window.</p>
         <template v-if="destination.displays && destination.displays.length > 1">
           <button
-            v-for="display in destination.displays"
+            v-for="display in otherDisplays"
             :key="display.id"
             type="button"
             class="menu-row disabled:opacity-40"
@@ -199,7 +204,7 @@ function onClick(app: AppEntry, event: MouseEvent) {
       <div v-else class="flex flex-col gap-1.5 pb-2">
         <button type="button" class="menu-row" @click="act(menu, 'open')"><SquareArrowOutUpRight :size="18" /> {{ menu.running ? 'Bring to front' : 'Open' }}</button>
         <button v-if="menu.running" type="button" class="menu-row" @click="act(menu, 'hide')"><EyeOff :size="18" /> Hide</button>
-        <button v-if="menu.running && state.features.windowMoves" type="button" class="menu-row" @click="chooseDestination"><Monitor :size="18" /> Move window to display</button>
+        <button v-if="menu.running && state.features.windowMoves" type="button" class="menu-row" @click="chooseDestination(menu)"><Monitor :size="18" /> Move window to display</button>
         <button type="button" class="menu-row" @click="addToDeck(menu)"><SquarePlus :size="18" /> Add to deck</button>
         <button v-if="menu.running" type="button" class="menu-row text-bad" @click="act(menu, 'quit')"><Power :size="18" /> Quit</button>
       </div>

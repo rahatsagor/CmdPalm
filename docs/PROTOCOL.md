@@ -197,7 +197,7 @@ can't read. Actions are the same objects deck buttons store, tagged by `kind`:
 | `apps` | | `apps` |
 | `followActiveApp` | `enabled` | With `features.activeApp`, subscribe the session to `activeApp` messages. Enabling sends the current bundle ID as `appId` (or null), then changes while subscribed. |
 | `appAction` | `id`, `op` | `appsChanged` once the app responds |
-| `windowDisplays` | `id` | `windowDisplays` with the request ID, available extended displays, and an optional error message. |
+| `windowDisplays` | `id`, optional `appId` | `windowDisplays` with the request ID, available extended displays, optional `currentDisplayId` for the app’s front window, and an optional error message. |
 | `moveWindow` | `id`, `appId`, `displayId` | With `features.windowMoves`, returns `actionResult` with the same ID. Uses Accessibility to move the app’s front standard window. |
 | `deckSave` | `deck`, optional `id` and `revision` | `deck` to every device after persistence succeeds. With `id`, also returns `deckSaved` with that ID, success and revision. A stale `revision` is rejected. Without `id`, failures use a `notice` with code `deck`. |
 | `volume` | `value?`, `muted?` | `volume` |

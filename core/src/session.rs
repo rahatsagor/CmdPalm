@@ -769,11 +769,20 @@ impl Connection {
             }
             ClientMessage::Action { action, id } => self.queue(action, id),
             ClientMessage::AppAction { id, op } => self.queue(Action::App { id, op }, None),
-            ClientMessage::WindowDisplays { id } => {
+            ClientMessage::WindowDisplays { id, app_id } => {
+                let session = self.id;
                 let queued = self.try_blocking(move |shared| {
+                    let app_id = app_id.filter(|app_id| {
+                        !app_id.is_empty()
+                            && app_id.len() <= 512
+                            && !shared.should_stop(session)
+                            && (shared.permission)()
+                    });
+                    let list = shared.delegate.window_displays(app_id);
                     Some(ServerMessage::WindowDisplays {
                         id,
-                        displays: shared.delegate.window_displays(),
+                        displays: list.displays,
+                        current_display_id: list.current_display_id,
                         message: None,
                     })
                 });
@@ -783,6 +792,7 @@ impl Connection {
                     Some(ServerMessage::WindowDisplays {
                         id,
                         displays: Vec::new(),
+                        current_display_id: None,
                         message: Some("The Mac is busy. Open this menu again to retry.".into()),
                     })
                 }

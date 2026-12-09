@@ -1222,8 +1222,8 @@ mod tests {
             fn supports_window_moves(&self) -> bool {
                 false
             }
-            fn window_displays(&self) -> Vec<crate::protocol::DisplayInfo> {
-                Vec::new()
+            fn window_displays(&self, _: Option<String>) -> crate::api::WindowDisplayList {
+                crate::api::WindowDisplayList::default()
             }
             fn move_window(&self, _: u64, _: String, _: String) -> Option<String> {
                 Some("Moving windows is unavailable on this Mac.".into())

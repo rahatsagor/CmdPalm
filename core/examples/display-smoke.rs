@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use cmdpalm_core::api::{DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand};
+use cmdpalm_core::api::{
+    DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand, WindowDisplayList,
+};
 use cmdpalm_core::host::CoreHost;
 use cmdpalm_core::protocol::{AppEntry, AppOp, DisplayInfo};
 
@@ -162,8 +164,8 @@ impl HostDelegate for Delegate {
         false
     }
 
-    fn window_displays(&self) -> Vec<DisplayInfo> {
-        Vec::new()
+    fn window_displays(&self, _: Option<String>) -> WindowDisplayList {
+        WindowDisplayList::default()
     }
 
     fn move_window(&self, _: u64, _: String, _: String) -> Option<String> {

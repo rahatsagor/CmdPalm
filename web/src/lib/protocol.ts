@@ -182,7 +182,7 @@ export type ClientMessage =
   | { t: 'apps' }
   | { t: 'followActiveApp'; enabled: boolean }
   | { t: 'appAction'; id: string; op: AppOp }
-  | { t: 'windowDisplays'; id: number }
+  | { t: 'windowDisplays'; id: number; appId: string }
   | { t: 'moveWindow'; id: number; appId: string; displayId: string }
   | { t: 'deckSave'; deck: Deck; id?: number; revision?: number }
   | { t: 'volume'; value?: number; muted?: boolean }
@@ -283,7 +283,7 @@ export type ServerMessage =
   | { t: 'apps'; apps: AppEntry[] }
   | { t: 'appsChanged' }
   | { t: 'activeApp'; appId: string | null }
-  | { t: 'windowDisplays'; id: number; displays: DisplayInfo[]; message?: string }
+  | { t: 'windowDisplays'; id: number; displays: DisplayInfo[]; currentDisplayId?: string; message?: string }
   | { t: 'displayAccess'; allowed: boolean }
   | { t: 'displayRequest'; id: number; state: string; message?: string }
   | { t: 'displays'; id: number; displays: DisplayInfo[]; message?: string; canRequest?: boolean }

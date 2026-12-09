@@ -48,7 +48,7 @@ final class HostBridge: HostDelegate, Sendable {
 
     func supportsWindowMoves() -> Bool { true }
 
-    func windowDisplays() -> [DisplayInfo] { windows.displays() }
+    func windowDisplays(appId: String?) -> WindowDisplayList { windows.displays(appID: appId) }
 
     func moveWindow(session: UInt64, appId: String, displayId: String) -> String? {
         windows.move(session: session, appID: appId, displayID: displayId)

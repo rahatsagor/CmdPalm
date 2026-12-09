@@ -15,8 +15,15 @@ final class WindowManagement: Sendable {
 
     init(reference: HostReference) { self.reference = reference }
 
-    func displays() -> [DisplayInfo] {
-        DispatchQueue.main.sync { Self.screens().map(\.info) }
+    func displays(appID: String?) -> WindowDisplayList {
+        let screens = DispatchQueue.main.sync { Self.screens() }
+        var currentDisplayID: String?
+        if screens.count > 1, let appID, let app = Self.application(id: appID), !app.isHidden,
+           let window = Self.frontWindow(of: app), let frame = Self.frame(of: window),
+           let index = Self.currentDisplayIndex(for: frame, in: screens.map(\.bounds)) {
+            currentDisplayID = screens[index].info.id
+        }
+        return WindowDisplayList(displays: screens.map(\.info), currentDisplayId: currentDisplayID)
     }
 
     func move(session: UInt64, appID: String, displayID: String) -> String? {
@@ -24,14 +31,11 @@ final class WindowManagement: Sendable {
             guard reference.host?.canMoveWindow(session: session) == true else {
                 return "Control was paused or Accessibility is unavailable."
             }
-            let running = NSRunningApplication.runningApplications(withBundleIdentifier: appID).filter { !$0.isTerminated }
-            guard appID != Bundle.main.bundleIdentifier, let app = running.first(where: \.isActive) ?? running.first else {
+            guard let app = Self.application(id: appID) else {
                 return "Open the app on the Mac, then try again."
             }
             guard !app.isHidden else { return "Bring the app to the front, then try again." }
-            let element = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetMessagingTimeout(element, 0.5)
-            guard let window = Self.frontWindow(element) else { return "This app has no standard window to move." }
+            guard let window = Self.frontWindow(of: app) else { return "This app has no standard window to move." }
             guard (Self.attribute(window, kAXMinimizedAttribute) as? Bool) != true,
                   (Self.attribute(window, "AXFullScreen") as? Bool) != true else {
                 return "Restore the window or exit full screen, then try again."
@@ -41,10 +45,14 @@ final class WindowManagement: Sendable {
                   settable.boolValue, let frame = Self.frame(of: window) else {
                 return "This window can’t be moved by CmdPalm."
             }
-            guard let target = DispatchQueue.main.sync(execute: { Self.screens().first { $0.info.id == displayID } }) else {
+            let screens = DispatchQueue.main.sync { Self.screens() }
+            guard let target = screens.first(where: { $0.info.id == displayID }) else {
                 return "That display is no longer connected. Choose an available display."
             }
-            if target.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) { return nil }
+            if let index = Self.currentDisplayIndex(for: frame, in: screens.map(\.bounds)),
+               screens[index].info.id == displayID {
+                return "The window is already on that display."
+            }
             var position = Self.centeredPosition(for: frame.size, in: target.usable)
             guard let value = AXValueCreate(.cgPoint, &position) else { return "Couldn’t calculate the window position." }
             guard reference.host?.canMoveWindow(session: session) == true else {
@@ -59,6 +67,14 @@ final class WindowManagement: Sendable {
 
     static func centeredPosition(for size: CGSize, in area: CGRect) -> CGPoint {
         CGPoint(x: area.minX + max(0, (area.width - size.width) / 2), y: area.minY + max(0, (area.height - size.height) / 2))
+    }
+
+    static func currentDisplayIndex(for frame: CGRect, in bounds: [CGRect]) -> Int? {
+        bounds.enumerated().compactMap { index, display -> (index: Int, area: CGFloat)? in
+            let overlap = frame.intersection(display)
+            guard !overlap.isEmpty else { return nil }
+            return (index, overlap.width * overlap.height)
+        }.max { $0.area < $1.area }?.index
     }
 
     @MainActor private static func screens() -> [Screen] {
@@ -84,7 +100,15 @@ final class WindowManagement: Sendable {
         }
     }
 
-    private static func frontWindow(_ app: AXUIElement) -> AXUIElement? {
+    private static func application(id: String) -> NSRunningApplication? {
+        guard id != Bundle.main.bundleIdentifier else { return nil }
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+        return apps.first(where: \.isActive) ?? apps.first
+    }
+
+    private static func frontWindow(of application: NSRunningApplication) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(application.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.5)
         for key in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
             if let value = attribute(app, key), CFGetTypeID(value) == AXUIElementGetTypeID() {
                 let window = value as! AXUIElement

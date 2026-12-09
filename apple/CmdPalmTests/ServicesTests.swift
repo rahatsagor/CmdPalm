@@ -8,6 +8,16 @@ import Testing
         #expect(WindowManagement.centeredPosition(for: CGSize(width: 800, height: 600), in: area) == CGPoint(x: -1040, y: 214))
         #expect(WindowManagement.centeredPosition(for: CGSize(width: 1600, height: 1200), in: area) == area.origin)
     }
+
+    @Test func findsTheDisplayContainingMostOfTheWindow() {
+        let displays = [
+            CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            CGRect(x: -1280, y: 0, width: 1280, height: 720)
+        ]
+        #expect(WindowManagement.currentDisplayIndex(for: CGRect(x: -350, y: 100, width: 500, height: 400), in: displays) == 1)
+        #expect(WindowManagement.currentDisplayIndex(for: CGRect(x: -350, y: 620, width: 500, height: 400), in: displays) == 0)
+        #expect(WindowManagement.currentDisplayIndex(for: CGRect(x: 1920, y: 0, width: 500, height: 400), in: displays) == nil)
+    }
 }
 
 @Suite struct BundleLicenseTests {

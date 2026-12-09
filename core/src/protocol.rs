@@ -308,6 +308,7 @@ pub enum ClientMessage {
     },
     WindowDisplays {
         id: u32,
+        app_id: Option<String>,
     },
     MoveWindow {
         id: u32,
@@ -556,6 +557,8 @@ pub enum ServerMessage {
     WindowDisplays {
         id: u32,
         displays: Vec<DisplayInfo>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        current_display_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },

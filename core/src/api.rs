@@ -74,6 +74,12 @@ pub struct ConnectedDevice {
     pub display_allowed: bool,
 }
 
+#[derive(Debug, Default, uniffi::Record)]
+pub struct WindowDisplayList {
+    pub displays: Vec<DisplayInfo>,
+    pub current_display_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ApprovalRequest {
     pub id: u64,
@@ -154,7 +160,7 @@ pub trait HostDelegate: Send + Sync {
     fn app_icon(&self, id: String, size: u32) -> Option<Vec<u8>>;
     fn app_action(&self, id: String, op: AppOp) -> bool;
     fn supports_window_moves(&self) -> bool;
-    fn window_displays(&self) -> Vec<DisplayInfo>;
+    fn window_displays(&self, app_id: Option<String>) -> WindowDisplayList;
     /// Returns a message if the window could not be moved.
     fn move_window(&self, session: u64, app_id: String, display_id: String) -> Option<String>;
     fn open_url(&self, url: String) -> bool;

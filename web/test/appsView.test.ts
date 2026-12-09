@@ -98,7 +98,7 @@ describe('AppsView long press', () => {
   })
 })
 
-it('moves the open app to the selected display and shows a failed move in the picker', async () => {
+it('lists only other displays and reports when a window has already moved there', async () => {
   const view = await mountApps()
   const socket = lastSocket()
   socket.receive({ t: 'features', features: { ...welcome.features, windowMoves: true } })
@@ -109,19 +109,21 @@ it('moves the open app to the selected display and shows a failed move in the pi
   const choose = (label: string) => Array.from(dialog().querySelectorAll('button')).find((button) => button.textContent?.trim() === label)!
   choose('Move window to display').click()
   await nextTick()
-  const id = socket.sent.find((message) => message.t === 'windowDisplays')!.id
-  socket.receive({ t: 'windowDisplays', id, displays: [
+  const request = socket.sent.find((message) => message.t === 'windowDisplays')!
+  expect(request.appId).toBe(closedApp.id)
+  socket.receive({ t: 'windowDisplays', id: request.id, currentDisplayId: 'built-in', displays: [
     { id: 'built-in', name: 'Built-in', main: true },
     { id: 'tv', name: 'TV', main: false },
   ] })
   await nextTick()
+  expect(choose('Built-in · Main')).toBeUndefined()
   choose('TV').click()
   const first = socket.sent.find((message) => message.t === 'moveWindow')!
   expect(first).toMatchObject({ appId: closedApp.id, displayId: 'tv' })
-  socket.receive({ t: 'actionResult', id: first.id, ok: false, message: 'Exit full screen first.' })
+  socket.receive({ t: 'actionResult', id: first.id, ok: false, message: 'The window is already on that display.' })
   await nextTick()
   await nextTick()
-  expect(dialog().textContent).toContain('Exit full screen first.')
+  expect(dialog().textContent).toContain('The window is already on that display.')
   choose('TV').click()
   const second = socket.sent.filter((message) => message.t === 'moveWindow').at(-1)!
   expect(second.id).not.toBe(first.id)

@@ -10,7 +10,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::api::{DeckSummary, DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand};
+use crate::api::{
+    DeckSummary, DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand, WindowDisplayList,
+};
 use crate::host::{CoreHost, Shared};
 use crate::input::{EventSink, InputEngine, SharedRecorder, Synth};
 use crate::keycodes::{KEY_C, KEY_COMMAND, KEY_Q, KEY_RETURN, KEY_RIGHT_COMMAND, KEY_V, flags, mods};
@@ -78,14 +80,26 @@ impl HostDelegate for MockDelegate {
     fn supports_window_moves(&self) -> bool {
         true
     }
-    fn window_displays(&self) -> Vec<crate::protocol::DisplayInfo> {
-        vec![crate::protocol::DisplayInfo {
-            id: "external".into(),
-            name: "External".into(),
-            width: 1920,
-            height: 1080,
-            main: false,
-        }]
+    fn window_displays(&self, app_id: Option<String>) -> WindowDisplayList {
+        WindowDisplayList {
+            displays: vec![
+                crate::protocol::DisplayInfo {
+                    id: "external".into(),
+                    name: "External".into(),
+                    width: 1920,
+                    height: 1080,
+                    main: false,
+                },
+                crate::protocol::DisplayInfo {
+                    id: "built-in".into(),
+                    name: "Built-in".into(),
+                    width: 1920,
+                    height: 1080,
+                    main: true,
+                },
+            ],
+            current_display_id: app_id.filter(|id| id == "com.apple.Safari").map(|_| "built-in".into()),
+        }
     }
     fn move_window(&self, _: u64, app_id: String, display_id: String) -> Option<String> {
         self.call(format!("move {app_id} to {display_id}"));
@@ -1173,6 +1187,12 @@ fn app_windows_can_move_without_screen_access_and_obey_pause() {
         let reply = recv_kind(&mut ws, "windowDisplays").await;
         assert_eq!(reply["id"], 12);
         assert_eq!(reply["displays"][0]["id"], "external");
+        assert!(reply.get("currentDisplayId").is_none());
+
+        send(&mut ws, json!({"t":"windowDisplays","id":15,"appId":"com.apple.Safari"})).await;
+        let reply = recv_kind(&mut ws, "windowDisplays").await;
+        assert_eq!(reply["id"], 15);
+        assert_eq!(reply["currentDisplayId"], "built-in");
 
         send(&mut ws, json!({"t":"moveWindow","id":13,"appId":"com.apple.Safari","displayId":"external"})).await;
         let reply = recv_kind(&mut ws, "actionResult").await;
@@ -1186,6 +1206,12 @@ fn app_windows_can_move_without_screen_access_and_obey_pause() {
         assert_eq!(reply["id"], 14);
         assert_eq!(reply["ok"], false);
         assert_eq!(f.delegate.calls.lock().unwrap().len(), 1);
+
+        send(&mut ws, json!({"t":"windowDisplays","id":16,"appId":"com.apple.Safari"})).await;
+        let reply = recv_kind(&mut ws, "windowDisplays").await;
+        assert_eq!(reply["id"], 16);
+        assert_eq!(reply["displays"].as_array().unwrap().len(), 2);
+        assert!(reply.get("currentDisplayId").is_none());
     });
 }
 
