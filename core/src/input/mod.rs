@@ -13,9 +13,9 @@ pub mod mac;
 pub mod text;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::keycodes::KeyCode;
 use crate::protocol::{MediaKey, MouseButton, PressOp};
@@ -101,6 +101,12 @@ pub enum Synth {
         button: MouseButton,
         down: bool,
         clicks: i64,
+        flags: u64,
+    },
+    DisplayTap {
+        display_id: u32,
+        x: f64,
+        y: f64,
         flags: u64,
     },
     Scroll {
@@ -468,6 +474,14 @@ pub enum Command {
     Input {
         session: SessionId,
         input: Input,
+    },
+    DisplayTap {
+        session: SessionId,
+        display_id: u32,
+        x: f64,
+        y: f64,
+        stopped: Arc<AtomicBool>,
+        deadline: Instant,
     },
     Alive(SessionId),
     EndSession(SessionId),

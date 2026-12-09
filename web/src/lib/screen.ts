@@ -277,6 +277,12 @@ export function focusDisplay() {
   if (streamId !== null && screen.status === 'live' && connection.features.permission) send({ t: 'displayFocus', id: streamId })
 }
 
+export function tapDisplay(x: number, y: number) {
+  if (streamId !== null && screen.status === 'live' && canView() && connection.features.displayTap && connection.features.permission) {
+    send({ t: 'displayTap', id: streamId, x, y })
+  }
+}
+
 export function activateScreen(element: HTMLVideoElement, image?: HTMLCanvasElement) {
   video = element
   picture = image ?? null

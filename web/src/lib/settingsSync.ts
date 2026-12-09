@@ -43,7 +43,7 @@ export const COPY_CATEGORIES = [
   { id: 'deck', label: 'Deck button size', hint: 'Button size on this device', keys: ['deckButtonSize'] },
   {
     id: 'display', label: 'Display', hint: 'Viewing controls, quality and preview space',
-    keys: ['displayControls', 'displayQuality', 'displaySplit', 'displayId'],
+    keys: ['displayControls', 'displayQuality', 'displaySplit', 'displayId', 'displayTapToClick'],
   },
   {
     id: 'appearance', label: 'Appearance and feedback', hint: 'Theme, haptics and screen preferences',

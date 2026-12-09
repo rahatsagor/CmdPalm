@@ -444,6 +444,45 @@ impl DisplayHub {
         }
     }
 
+    pub(crate) fn tap(&self, shared: &Shared, session: u64, request: u32, x: f64, y: f64) {
+        if !self.can_tap(shared, session, x, y) {
+            return;
+        }
+        let generation = self
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .filter(|a| a.session == session && a.request == request && a.alive.elapsed() < LEASE)
+            .map(|a| a.generation);
+        if let Some(generation) = generation {
+            shared.delegate.display_command(session, DisplayCommand::Tap { generation, x, y });
+        }
+    }
+
+    fn can_tap(&self, shared: &Shared, session: u64, x: f64, y: f64) -> bool {
+        (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y) && access(shared, session).is_ok() && (shared.permission)()
+    }
+
+    pub(crate) fn post_tap(&self, shared: &Shared, session: u64, generation: u64, display_id: u32, x: f64, y: f64) {
+        if !self.can_tap(shared, session, x, y) {
+            return;
+        }
+        let guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(active) =
+            guard.as_ref().filter(|a| a.session == session && a.generation == generation && a.alive.elapsed() < LEASE)
+        {
+            shared.engine(crate::input::Command::DisplayTap {
+                session,
+                display_id,
+                x,
+                y,
+                stopped: active.stopped.clone(),
+                deadline: (active.alive + LEASE).min(Instant::now() + Duration::from_millis(500)),
+            });
+        }
+    }
+
     pub(crate) fn cancel(&self, shared: &Shared, session: Option<u64>, request: Option<u32>, message: &str) {
         self.cancel_matching(shared, session, request, None, message);
     }
@@ -463,13 +502,12 @@ impl DisplayHub {
                     && request.is_none_or(|r| r == a.request)
                     && generation.is_none_or(|g| g == a.generation)
             }) {
-                guard.take()
+                guard.take().inspect(|active| active.stopped.store(true, Ordering::SeqCst))
             } else {
                 None
             }
         };
         if let Some(active) = active {
-            active.stopped.store(true, Ordering::SeqCst);
             let _ = active.cancel.send(true);
             shared.delegate.display_command(active.session, DisplayCommand::Stop { generation: active.generation });
             shared.send_to(active.session, state(active.request, "stopped", Some(message)));

@@ -8,7 +8,7 @@ import Sheet from '@/components/Sheet.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { state as connection } from '@/lib/connection'
 import { releaseAll } from '@/lib/input'
-import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing } from '@/lib/screen'
+import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing, tapDisplay } from '@/lib/screen'
 import { settings } from '@/lib/settings'
 import KeyboardView from './KeyboardView.vue'
 
@@ -27,6 +27,9 @@ const zoom = ref(1)
 const pan = reactive({ x: 0, y: 0 })
 let observer: ResizeObserver | undefined
 const pointers = new Map<number, { x: number; y: number }>()
+let tap: { id: number; x: number; y: number; time: number } | undefined
+const TAP_SLOP = 8
+const TAP_DURATION_MS = 450
 let gesture: { distance: number; zoom: number; x: number; y: number } | undefined
 let fullscreenOpener: HTMLElement | null = null
 let fullscreenObserver: MutationObserver | undefined
@@ -34,6 +37,7 @@ const outsideFullscreen = new Map<HTMLElement, string | null>()
 
 const streaming = computed(() => screen.status === 'connecting' || screen.status === 'live')
 const live = computed(() => screen.status === 'live')
+const directTap = computed(() => !props.floating && !options.value && settings.displayTapToClick && connection.features.displayTap && connection.features.permission)
 const wide = computed(() => size.width >= 640 && size.width > size.height * 1.3)
 const display = computed(selectedDisplay)
 const previewLength = computed(() => {
@@ -135,6 +139,7 @@ onMounted(() => {
   observer = new ResizeObserver(entries => {
     for (const entry of entries) {
       const target = entry.target === preview.value ? previewSize : size
+      if (target === previewSize) tap = undefined
       target.width = entry.contentRect.width
       target.height = entry.contentRect.height
     }
@@ -154,7 +159,7 @@ onBeforeUnmount(() => {
   removeEventListener('keydown', fullscreenKeys, true)
 })
 
-function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; pointers.clear(); gesture = undefined }
+function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; pointers.clear(); gesture = undefined; tap = undefined }
 watch(() => [settings.displayId, settings.displayQuality], () => { stopViewing(); resetZoom() }, { flush: 'sync' })
 watch(() => screen.status, (status) => {
   if (status !== 'live') resetZoom()
@@ -169,6 +174,7 @@ watch(() => props.floating, (floating) => {
     leaveFullscreen(false)
     pointers.clear()
     gesture = undefined
+    tap = undefined
   }
   void nextTick(clampPan)
 })
@@ -205,6 +211,18 @@ function clampPan() {
 }
 
 function changeZoom(value: number) { zoom.value = Math.max(1, Math.min(maxZoom.value, value)); clampPan() }
+
+/** Inverse of object-contain and the preview's center-origin zoom and pan. */
+function pointOnDisplay(clientX: number, clientY: number) {
+  const bounds = preview.value?.getBoundingClientRect()
+  if (!bounds || !media.width || !media.height) return
+  const scale = Math.min(bounds.width / media.width, bounds.height / media.height) * zoom.value
+  if (!Number.isFinite(scale) || scale <= 0) return
+  const x = 0.5 + (clientX - bounds.left - bounds.width / 2 - pan.x) / (media.width * scale)
+  const y = 0.5 + (clientY - bounds.top - bounds.height / 2 - pan.y) / (media.height * scale)
+  if (x >= 0 && x < 1 && y >= 0 && y < 1) return { x, y }
+}
+
 function beginGesture() {
   const points = [...pointers.values()]
   const a = points[0]
@@ -213,7 +231,10 @@ function beginGesture() {
   else gesture = undefined
 }
 function down(event: PointerEvent) {
-  if (props.floating || !live.value || (event.target as HTMLElement).closest('button')) return
+  if (props.floating || !live.value || event.button !== 0 || (event.target as HTMLElement).closest('button')) return
+  tap = pointers.size === 0 && directTap.value && pointOnDisplay(event.clientX, event.clientY)
+    ? { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp }
+    : undefined
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   beginGesture()
@@ -222,6 +243,10 @@ function move(event: PointerEvent) {
   const previous = pointers.get(event.pointerId)
   if (!previous) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  if (tap?.id === event.pointerId) {
+    if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= TAP_SLOP) return
+    tap = undefined
+  }
   const [a, b] = [...pointers.values()]
   if (gesture && a && b) {
     const x = (a.x + b.x) / 2
@@ -242,7 +267,20 @@ function move(event: PointerEvent) {
   }
   clampPan()
 }
-function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGesture() }
+function up(event: PointerEvent) {
+  if (tap?.id === event.pointerId) {
+    const pressed = tap
+    tap = undefined
+    if (event.type === 'pointerup' && directTap.value
+      && event.timeStamp - pressed.time <= TAP_DURATION_MS
+      && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= TAP_SLOP) {
+      const point = pointOnDisplay(event.clientX, event.clientY)
+      if (point) tapDisplay(point.x, point.y)
+    }
+  }
+  pointers.delete(event.pointerId)
+  beginGesture()
+}
 </script>
 
 <template>
@@ -328,6 +366,7 @@ function up(event: PointerEvent) { pointers.delete(event.pointerId); beginGestur
         <div
           ref="preview"
           class="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden"
+          :class="directTap && live && 'cursor-crosshair'"
           @pointerdown="down"
           @pointermove="move"
           @pointerup="up"

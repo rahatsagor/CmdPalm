@@ -371,6 +371,11 @@ pub enum ClientMessage {
     DisplayFocus {
         id: u32,
     },
+    DisplayTap {
+        id: u32,
+        x: f64,
+        y: f64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,6 +425,7 @@ pub struct Features {
     pub display: bool,
     pub display_requests: bool,
     pub display_original: bool,
+    pub display_tap: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]

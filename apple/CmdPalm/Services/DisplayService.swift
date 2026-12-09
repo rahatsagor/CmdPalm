@@ -136,6 +136,9 @@ private actor DisplayController {
             guard gate.contains(generation), active?.generation == generation, Permissions.isTrusted(), let display = active?.displayID else { return }
             let bounds = CGDisplayBounds(display)
             CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
+        case let .tap(generation, x, y):
+            guard gate.contains(generation), active?.generation == generation, let display = active?.displayID else { return }
+            reference.host?.displayTapped(session: session, generation: generation, displayId: display, x: x, y: y)
         case let .stop(generation):
             if pendingConfigure?.generation == generation { pendingConfigure = nil }
             guard active?.generation == generation else { return }

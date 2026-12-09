@@ -317,6 +317,7 @@ impl Shared {
             display: config.display_enabled,
             display_requests: true,
             display_original: true,
+            display_tap: true,
         }
     }
 
@@ -954,6 +955,10 @@ impl CoreHost {
 
     pub fn display_failed(&self, session: u64, generation: u64, message: String) {
         self.shared.displays.failed(&self.shared, session, generation, &message);
+    }
+
+    pub fn display_tapped(&self, session: u64, generation: u64, display_id: u32, x: f64, y: f64) {
+        self.shared.displays.post_tap(&self.shared, session, generation, display_id, x, y);
     }
 
     /// Lock, sleep, or native permission revocation ends viewing without

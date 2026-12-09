@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -443,6 +444,7 @@ impl<S: EventSink> Engine<S> {
                         && !matches!(input, Input::Text { .. } | Input::Edit { .. })
                         && !self.waiting(*session)
                 }
+                Command::DisplayTap { session, .. } => *session != typing && !self.waiting(*session),
                 Command::Alive(_) => true,
                 Command::EndSession(session) => *session != typing && !self.waiting(*session),
                 _ => false,
@@ -459,7 +461,9 @@ impl<S: EventSink> Engine<S> {
     /// Whether `session` has commands waiting, which its later ones must follow.
     fn waiting(&self, session: SessionId) -> bool {
         self.backlog.iter().any(|command| match command {
-            Command::Input { session: s, .. } | Command::EndSession(s) => *s == session,
+            Command::Input { session: s, .. } | Command::DisplayTap { session: s, .. } | Command::EndSession(s) => {
+                *s == session
+            }
             _ => false,
         })
     }
@@ -498,6 +502,26 @@ impl<S: EventSink> Engine<S> {
             Command::Input { session, input } => {
                 self.alive(session, now);
                 self.input(session, input, now);
+            }
+            Command::DisplayTap { session, display_id, x, y, stopped, deadline } => {
+                if !self.ended.contains(&session)
+                    && !self.paused
+                    && !self.interrupts.should_stop(session)
+                    && !stopped.load(Ordering::Acquire)
+                    && now < deadline
+                    && self.os_buttons.is_empty()
+                {
+                    if self.sink.can_post() {
+                        if let Some((dx, dy)) = self.motion.take() {
+                            self.post_move(dx, dy);
+                        }
+                        self.stop_momentum();
+                        self.clicks = ClickTracker::default();
+                        self.sink.post(Synth::DisplayTap { display_id, x, y, flags: self.flags() });
+                    } else {
+                        self.notice(Notice::NoPermission(session), now);
+                    }
+                }
             }
             Command::Alive(session) => self.alive(session, now),
             Command::EndSession(session) => {

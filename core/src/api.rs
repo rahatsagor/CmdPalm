@@ -208,6 +208,11 @@ pub enum DisplayCommand {
     Focus {
         generation: u64,
     },
+    Tap {
+        generation: u64,
+        x: f64,
+        y: f64,
+    },
     Stop {
         generation: u64,
     },

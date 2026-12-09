@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect};
 use objc2_core_graphics::{
-    CGDirectDisplayID, CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID,
-    CGEventTapLocation, CGEventType, CGGetActiveDisplayList, CGMouseButton, CGScrollEventUnit,
+    CGDirectDisplayID, CGDisplayBounds, CGDisplayIsActive, CGEvent, CGEventField, CGEventFlags, CGEventSource,
+    CGEventSourceStateID, CGEventTapLocation, CGEventType, CGGetActiveDisplayList, CGMouseButton, CGScrollEventUnit,
+    CGWarpMouseCursorPosition,
 };
 
 use super::{EVENT_MARKER, EventSink, GestureKind, Synth};
@@ -334,6 +335,10 @@ impl MacSink {
 
     fn mouse_button(&mut self, button: MouseButton, down: bool, clicks: i64, event_flags: u64) {
         let position = self.current_position();
+        self.mouse_button_at(button, down, clicks, event_flags, position);
+    }
+
+    fn mouse_button_at(&mut self, button: MouseButton, down: bool, clicks: i64, event_flags: u64, position: CGPoint) {
         let (event_type, cg_button) = match (button, down) {
             (MouseButton::Left, true) => (CGEventType::LeftMouseDown, CGMouseButton(0)),
             (MouseButton::Left, false) => (CGEventType::LeftMouseUp, CGMouseButton(0)),
@@ -354,6 +359,27 @@ impl MacSink {
         let caps = self.caps_flag();
         CGEvent::set_flags(Some(&event), CGEventFlags(event_flags | caps));
         Self::post(&event);
+    }
+
+    fn display_tap(&mut self, display: CGDirectDisplayID, x: f64, y: f64, flags: u64) {
+        if !CGDisplayIsActive(display) {
+            return;
+        }
+        let bounds = CGDisplayBounds(display);
+        if bounds.size.width < 1.0 || bounds.size.height < 1.0 {
+            return;
+        }
+        let point = CGPoint {
+            x: bounds.origin.x + (x * bounds.size.width).min(bounds.size.width - 0.5),
+            y: bounds.origin.y + (y * bounds.size.height).min(bounds.size.height - 0.5),
+        };
+        if CGWarpMouseCursorPosition(point).0 != 0 {
+            return;
+        }
+        self.position = Some(point);
+        self.delta_remainder = (0.0, 0.0);
+        self.mouse_button_at(MouseButton::Left, true, 1, flags, point);
+        self.mouse_button_at(MouseButton::Left, false, 1, flags, point);
     }
 
     fn scroll(&mut self, dx: f64, dy: f64, phase: u8, momentum: u8, event_flags: u64) {
@@ -535,6 +561,7 @@ impl EventSink for MacSink {
             Synth::Text { text } => self.text(&text),
             Synth::Move { dx, dy, flags, drag } => self.mouse_move(dx, dy, flags, drag),
             Synth::Button { button, down, clicks, flags } => self.mouse_button(button, down, clicks, flags),
+            Synth::DisplayTap { display_id, x, y, flags } => self.display_tap(display_id, x, y, flags),
             Synth::Scroll { dx, dy, phase, momentum, flags } => self.scroll(dx, dy, phase, momentum, flags),
             Synth::Media { key, down } => self.media(key, down),
             Synth::Gesture { kind, phase, value, flags } => self.gesture(kind, phase, value, flags),

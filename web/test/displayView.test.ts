@@ -164,6 +164,44 @@ describe('floating display', () => {
   })
 })
 
+describe('tapping the display', () => {
+  it('maps the visible picture to the active stream and ignores margins, pans and pinches', async () => {
+    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
+    const socket = lastSocket()
+    socket.receive({ t: 'features', features: { ...welcome.features, display: true, displayTap: true } })
+    const { settings } = await import('../src/lib/settings')
+    settings.displayTapToClick = true
+    const { view } = await mountViewer()
+    await viewing.startViewing()
+    viewing.screen.status = 'live'
+    await nextTick()
+    const video = view.get('video')
+    const preview = video.element.parentElement!
+    Object.defineProperties(video.element, { videoWidth: { value: 200 }, videoHeight: { value: 100 } })
+    vi.spyOn(preview, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 200, 200))
+    vi.spyOn(preview, 'setPointerCapture').mockImplementation(() => {})
+    await video.trigger('loadedmetadata')
+    const pointer = (type: string, x: number, y: number, pointerId = 1) => {
+      preview.dispatchEvent(new PointerEvent(type, { button: 0, clientX: x, clientY: y, pointerId }))
+    }
+
+    pointer('pointerdown', 60, 95)
+    pointer('pointerup', 60, 95)
+    pointer('pointerdown', 60, 40)
+    pointer('pointerup', 60, 40)
+    pointer('pointerdown', 60, 95)
+    pointer('pointermove', 90, 95)
+    pointer('pointerup', 90, 95)
+    pointer('pointerdown', 60, 95)
+    pointer('pointerdown', 90, 95, 2)
+    pointer('pointerup', 90, 95, 2)
+    pointer('pointerup', 60, 95)
+
+    const id = socket.sent.find((message) => message.t === 'displayStart')!.id
+    expect(socket.sent.filter((message) => message.t === 'displayTap')).toEqual([{ t: 'displayTap', id, x: 0.25, y: 0.25 }])
+  })
+})
+
 describe('fullscreen display accessibility', () => {
   it('isolates the viewport fallback and restores focus and existing inert state on exit', async () => {
     const { view } = await mountViewer()

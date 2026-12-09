@@ -6,6 +6,7 @@ import { releaseAll } from '@/lib/input'
 import { settings, type Settings } from '@/lib/settings'
 import RangeRow from './RangeRow.vue'
 import Segmented from './Segmented.vue'
+import Toggle from './Toggle.vue'
 
 withDefaults(defineProps<{ showLayout?: boolean }>(), { showLayout: true })
 const emit = defineEmits<{ quality: [value: Settings['displayQuality']] }>()
@@ -34,6 +35,12 @@ const qualities = [
       { value: 'trackpad', label: 'Trackpad' },
       { value: 'keyboard', label: 'Keyboard' },
     ]"
+  />
+  <Toggle
+    v-if="state.features.displayTap"
+    v-model="settings.displayTapToClick"
+    label="Tap display to click"
+    hint="Tap the live picture to click there on the Mac. Pinch to zoom and drag to pan."
   />
   <fieldset class="mt-3 min-w-0">
     <legend class="mb-2 text-[15px] font-medium">Viewing quality</legend>

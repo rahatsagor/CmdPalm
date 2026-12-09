@@ -41,6 +41,7 @@ export interface Settings {
   displayQuality: 'auto' | 'battery' | 'sharp' | 'original'
   displaySplit: number
   displayId: string
+  displayTapToClick: boolean
   keyRepeat: boolean
   textMode: TextMode
   liveTyping: boolean
@@ -115,6 +116,7 @@ export function defaultSettings(): Settings {
     displayQuality: 'auto',
     displaySplit: 0.48,
     displayId: '',
+    displayTapToClick: false,
     keyRepeat: true,
     textMode: 'unicode',
     liveTyping: true,

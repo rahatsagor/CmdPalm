@@ -331,6 +331,7 @@ and disconnect invalidate them. A request never starts capture automatically.
 | `displayAlive` | `id` | Renew the active viewing lease every second while visible. The Mac ends it after four seconds without a renewal. |
 | `displayStop` | `id` | Stop only the matching viewer owned by this session. |
 | `displayFocus` | `id` | Move the pointer to the active display. Also requires Accessibility. Selecting a display does not move the pointer. |
+| `displayTap` | `id`, `x`, `y` | When `features.displayTap` is present and true, post a single left click at normalized coordinates in `[0, 1)` on that session’s active display. Requires Accessibility and a current viewing lease. |
 
 | Mac message | Fields | Meaning |
 | --- | --- | --- |

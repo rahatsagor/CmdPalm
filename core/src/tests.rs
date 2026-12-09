@@ -446,6 +446,19 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
         };
         assert!(!received.is_empty());
         let generation = generation.expect("capture must start only after video negotiation");
+        send(&mut ws, json!({"t":"displayTap", "id":1, "x":0.25, "y":0.5})).await;
+        send(&mut ws, json!({"t":"displayTap", "id":2, "x":1.0, "y":0.5})).await;
+        send(&mut ws, json!({"t":"displayTap", "id":2, "x":0.25, "y":0.5})).await;
+        send(&mut ws, json!({"t":"ping", "id":986})).await;
+        recv_kind(&mut ws, "pong").await;
+        let taps: Vec<_> = f.delegate.display_commands.lock().unwrap().iter()
+            .filter(|(_, command)| matches!(command, DisplayCommand::Tap { .. }))
+            .cloned().collect();
+        assert_eq!(taps, [(session, DisplayCommand::Tap { generation, x: 0.25, y: 0.5 })]);
+        f.host.display_tapped(session, generation, 1, 0.25, 0.5);
+        f.shared.flush_engine();
+        assert_eq!(f.recorder.take(), [Synth::DisplayTap { display_id: 1, x: 0.25, y: 0.5, flags: 0 }]);
+
         send(&mut ws, json!({"t":"displayStop", "id":1})).await;
         send(&mut ws, json!({"t":"ping", "id":987})).await;
         recv_kind(&mut ws, "pong").await;
@@ -454,6 +467,9 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
         loop { if recv_kind(&mut ws, "displayState").await["state"] == "stopped" { break; } }
         assert!(!f.host.display_frame(session, generation, vec![1], timestamp, true));
         assert!(f.delegate.display_commands.lock().unwrap().contains(&(session, DisplayCommand::Stop { generation })));
+        f.host.display_tapped(session, generation, 1, 0.25, 0.5);
+        f.shared.flush_engine();
+        assert!(f.recorder.take().is_empty(), "a late tap must not reach the Mac");
 
         // A client may reuse its own request ID. Late native failures and
         // cleanup from the prior worker must not cancel that replacement.

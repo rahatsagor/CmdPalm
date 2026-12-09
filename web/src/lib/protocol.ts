@@ -196,6 +196,7 @@ export type ClientMessage =
   | { t: 'displayStop'; id: number }
   | { t: 'displayAlive'; id: number }
   | { t: 'displayFocus'; id: number }
+  | { t: 'displayTap'; id: number; x: number; y: number }
 
 export type DisplayQuality = 'auto' | 'battery' | 'sharp' | 'original'
 
@@ -216,6 +217,7 @@ export interface Features {
   display?: boolean
   displayRequests?: boolean
   displayOriginal?: boolean
+  displayTap?: boolean
 }
 
 export interface KeyCap {

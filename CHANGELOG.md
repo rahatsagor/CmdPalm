@@ -31,6 +31,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Turn on **Simple typing layout** in Keyboard settings to make more room for the trackpad while using the phone keyboard.
 - New Home Screen shortcuts include the Mac’s name so you can tell your Macs apart.
 - Pin a live Display preview to keep it visible while you use other CmdPalm tabs.
+- Turn on **Tap display to click** in Display options to click directly on the live picture.
 - The phone app loads faster on slow connections because the Mac sends its
   compressed files when the browser accepts them.
 - When a browser or proxy checks several cached versions of a phone app file,

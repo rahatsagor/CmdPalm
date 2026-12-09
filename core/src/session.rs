@@ -704,6 +704,10 @@ impl Connection {
                 self.shared.displays.focus(&self.shared, self.id, id);
                 None
             }
+            ClientMessage::DisplayTap { id, x, y } => {
+                self.shared.displays.tap(&self.shared, self.id, id, x, y);
+                None
+            }
             ClientMessage::Hello { .. } => None,
             ClientMessage::Ping { id } => {
                 self.shared.engine(Command::Alive(self.id));
@@ -1022,6 +1026,7 @@ fn paused_reply(message: &ClientMessage) -> Option<Option<ServerMessage>> {
         ClientMessage::VoiceStart { id, .. } => Some(Some(voice(*id, VoiceState::Unavailable, Some(PAUSED)))),
         ClientMessage::Key { .. }
         | ClientMessage::Tap { .. }
+        | ClientMessage::DisplayTap { .. }
         | ClientMessage::Button { .. }
         | ClientMessage::Media { .. }
         | ClientMessage::Edit { .. }
