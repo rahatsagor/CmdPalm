@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcw, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
+import { Grip, LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcw, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import DisplayPreferences from '@/components/DisplayPreferences.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
@@ -20,6 +20,7 @@ const picture = ref<HTMLCanvasElement>()
 const displayArea = ref<HTMLElement>()
 const body = ref<HTMLElement>()
 const preview = ref<HTMLElement>()
+const panel = ref<HTMLElement>()
 const options = ref(false)
 const fullView = ref(false)
 const size = reactive({ width: 0, height: 0 })
@@ -34,6 +35,25 @@ let gesture: { distance: number; zoom: number; x: number; y: number } | undefine
 let fullscreenOpener: HTMLElement | null = null
 let fullscreenObserver: MutationObserver | undefined
 const outsideFullscreen = new Map<HTMLElement, string | null>()
+
+type Point = { x: number; y: number }
+const FLOAT_GUTTER = 12
+const FLOAT_STEP = 32
+const floatPosition = ref<Point>({ x: 1, y: 1 })
+let floatDrag: { id: number; pointer: Point; origin: Point; travel: Point; moved: boolean } | undefined
+let skipFloatClick = false
+const floatStyle = computed(() => {
+  const { x, y } = floatPosition.value
+  const available = `calc(100% - ${FLOAT_GUTTER * 2}px)`
+  // Anchor to a fraction of the available space so rotation keeps the preview in bounds.
+  return {
+    left: `calc(${FLOAT_GUTTER}px + ${available} * ${x})`,
+    top: `calc(${FLOAT_GUTTER}px + ${available} * ${y})`,
+    transform: `translate(${-100 * x}%, ${-100 * y}%)`,
+    maxWidth: available,
+    maxHeight: available,
+  }
+})
 
 const streaming = computed(() => screen.status === 'connecting' || screen.status === 'live')
 const live = computed(() => screen.status === 'live')
@@ -169,6 +189,8 @@ watch(() => screen.status, (status) => {
   }
 })
 watch(() => props.floating, (floating) => {
+  floatDrag = undefined
+  skipFloatClick = false
   if (floating) {
     options.value = false
     leaveFullscreen(false)
@@ -180,6 +202,73 @@ watch(() => props.floating, (floating) => {
 })
 watch(fullView, () => { void nextTick(clampPan) })
 watch(() => [settings.displayControls, settings.displaySplit], () => { void nextTick(clampPan) })
+
+function floatTravel(): Point {
+  const element = panel.value
+  const parent = element?.offsetParent
+  if (!element || !(parent instanceof HTMLElement)) return { x: 0, y: 0 }
+  return {
+    x: Math.max(0, parent.clientWidth - element.offsetWidth - FLOAT_GUTTER * 2),
+    y: Math.max(0, parent.clientHeight - element.offsetHeight - FLOAT_GUTTER * 2),
+  }
+}
+
+function moveFloatingPreview(origin: Point, travel: Point, dx: number, dy: number) {
+  const clamp = (position: number) => Math.max(0, Math.min(1, position))
+  floatPosition.value = {
+    x: travel.x ? clamp(origin.x + dx / travel.x) : origin.x,
+    y: travel.y ? clamp(origin.y + dy / travel.y) : origin.y,
+  }
+}
+
+function grabFloatingPreview(event: PointerEvent) {
+  if (event.button !== 0 || floatDrag) return
+  skipFloatClick = false
+  floatDrag = {
+    id: event.pointerId,
+    pointer: { x: event.clientX, y: event.clientY },
+    origin: floatPosition.value,
+    travel: floatTravel(),
+    moved: false,
+  }
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+
+function dragFloatingPreview(event: PointerEvent) {
+  if (!floatDrag || floatDrag.id !== event.pointerId) return
+  const dx = event.clientX - floatDrag.pointer.x
+  const dy = event.clientY - floatDrag.pointer.y
+  if (!floatDrag.moved && Math.hypot(dx, dy) <= TAP_SLOP) return
+  floatDrag.moved = true
+  moveFloatingPreview(floatDrag.origin, floatDrag.travel, dx, dy)
+}
+
+function releaseFloatingPreview(event: PointerEvent) {
+  if (!floatDrag || floatDrag.id !== event.pointerId) return
+  if (event.type === 'pointerup') dragFloatingPreview(event)
+  skipFloatClick = floatDrag.moved || event.type !== 'pointerup'
+  floatDrag = undefined
+}
+
+function expandFloatingPreview(event: MouseEvent) {
+  const pointerClick = event.detail > 0 || (event instanceof PointerEvent && event.pointerType)
+  if (!skipFloatClick || !pointerClick) emit('expand')
+  skipFloatClick = false
+}
+
+const floatDirections = new Map<string, Point>([
+  ['ArrowLeft', { x: -FLOAT_STEP, y: 0 }],
+  ['ArrowRight', { x: FLOAT_STEP, y: 0 }],
+  ['ArrowUp', { x: 0, y: -FLOAT_STEP }],
+  ['ArrowDown', { x: 0, y: FLOAT_STEP }],
+])
+function moveFloatingWithKeys(event: KeyboardEvent) {
+  const direction = floatDirections.get(event.key)
+  if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  event.preventDefault()
+  event.stopPropagation()
+  moveFloatingPreview(floatPosition.value, floatTravel(), direction.x, direction.y)
+}
 
 function chooseDisplay(id: string) {
   if (id === settings.displayId) return
@@ -285,10 +374,12 @@ function up(event: PointerEvent) {
 
 <template>
   <div
+    ref="panel"
     class="flex min-h-0 flex-col"
     :class="floating
-      ? 'absolute right-3 bottom-3 z-[9] aspect-video w-[min(48vw,240px)] min-w-32 overflow-hidden rounded-2xl border border-line-strong bg-black shadow-xl'
+      ? 'absolute z-[9] aspect-video w-[clamp(128px,48vw,240px)] overflow-hidden rounded-2xl border border-line-strong bg-black shadow-xl'
       : 'h-full gap-2 px-2 pt-1 pb-2'"
+    :style="floating ? floatStyle : undefined"
   >
     <div v-if="!floating" class="flex shrink-0 items-center gap-1.5">
       <Monitor :size="19" class="ml-1 shrink-0 text-muted" aria-hidden="true" />
@@ -408,7 +499,20 @@ function up(event: PointerEvent) {
         </div>
         <p v-if="live && screen.message && !floating" class="absolute top-2 right-2 left-2 rounded-lg bg-black/75 px-3 py-2 text-center text-[12px] text-white" role="status">{{ screen.message }}</p>
         <template v-if="floating">
-          <button type="button" class="absolute inset-0 text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent" aria-label="Expand display preview" @click="emit('expand')">
+          <button
+            type="button"
+            class="absolute inset-0 touch-none cursor-grab text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent active:cursor-grabbing"
+            aria-label="Expand display preview"
+            aria-description="Drag or use the arrow keys to move the preview."
+            @pointerdown="grabFloatingPreview"
+            @pointermove="dragFloatingPreview"
+            @pointerup="releaseFloatingPreview"
+            @pointercancel="releaseFloatingPreview"
+            @lostpointercapture="releaseFloatingPreview"
+            @keydown="moveFloatingWithKeys"
+            @click="expandFloatingPreview"
+          >
+            <Grip :size="16" class="absolute top-2 left-2 size-7 rounded-lg bg-black/75 p-1.5" aria-hidden="true" />
             <Maximize :size="17" class="absolute bottom-2 left-2 size-8 rounded-lg bg-black/75 p-2" />
           </button>
           <button type="button" class="absolute top-0 right-0 grid size-11 place-items-center text-white" aria-label="Stop floating preview" @click="stopViewing()">

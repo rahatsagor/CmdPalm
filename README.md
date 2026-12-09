@@ -97,9 +97,9 @@ A phone can ask, but you approve on the Mac with its own trackpad, mouse or
 keyboard, unless you let paired devices approve requests under **Devices**.
 One allowed device can view one selected display at a time. Media is encrypted
 over WebRTC; HTTPS also protects the browser page, controls and pairing. Pin
-the preview to keep it visible on other CmdPalm tabs. Backgrounding the phone
-app or pausing, locking or sleeping the Mac ends viewing. Audio continues to
-play on the Mac.
+the preview to keep it visible on other CmdPalm tabs, then drag it out of the way
+or tap it to expand. Backgrounding the phone app or pausing, locking or sleeping
+the Mac ends viewing. Audio continues to play on the Mac.
 
 [Screen mirroring setup →](https://cmdpalm.app/docs/screen-mirroring/)
 

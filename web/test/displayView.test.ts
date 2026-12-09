@@ -119,7 +119,7 @@ describe('display preferences while viewing', () => {
 })
 
 describe('floating display', () => {
-  it.each(['stop', 'background'] as const)('preserves the peer across tabs and closes it on %s', async (stop) => {
+  async function pinDisplay() {
     PreviewPeer.all = []
     vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     const { settings } = await import('../src/lib/settings')
@@ -129,38 +129,92 @@ describe('floating display', () => {
     settings.displayId = 'primary'
     const socket = lastSocket()
     vi.spyOn(connection, 'connect').mockImplementation(() => {})
-    wrapper = mount(App, { attachTo: document.querySelector('#mount')!, global: { stubs: { ConnectView: true } } })
+    const app = mount(App, { attachTo: document.querySelector('#mount')!, global: { stubs: { ConnectView: true } } })
+    wrapper = app
     await flushPromises()
-    const display = wrapper.getComponent(DisplayView)
+    const display = app.getComponent(DisplayView)
     viewing.screen.displays = [{ id: 'primary', name: 'Test display', width: 1920, height: 1080, main: true }]
     await viewing.startViewing()
     viewing.screen.status = 'live'
     await nextTick()
     const media = display.get('video').element
     await display.get('button[aria-label="Keep preview on other tabs"]').trigger('click')
+    return { app, DisplayView, media, settings, socket }
+  }
 
+  it.each(['stop', 'background'] as const)('preserves the peer across tabs and closes it on %s', async (stop) => {
+    const { app, DisplayView, media, settings, socket } = await pinDisplay()
     settings.tab = 'deck'
     await flushPromises()
-    expect(wrapper.get('[aria-label="Floating Mac display"]').get('video').element).toBe(media)
+    expect(app.get('[aria-label="Floating Mac display"]').get('video').element).toBe(media)
     expect(PreviewPeer.all).toHaveLength(1)
     expect(PreviewPeer.all[0]!.closed).toBe(false)
 
-    await wrapper.get('button[aria-label="Expand display preview"]').trigger('click')
+    await app.get('button[aria-label="Expand display preview"]').trigger('click')
     expect(settings.tab).toBe('display')
-    expect(wrapper.getComponent(DisplayView).get('video').element).toBe(media)
+    expect(app.getComponent(DisplayView).get('video').element).toBe(media)
     settings.tab = 'trackpad'
     await nextTick()
 
     if (stop === 'stop') {
-      await wrapper.get('button[aria-label="Stop floating preview"]').trigger('click')
+      await app.get('button[aria-label="Stop floating preview"]').trigger('click')
     } else {
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
       document.dispatchEvent(new Event('visibilitychange'))
       await flushPromises()
     }
-    expect(wrapper.findComponent(DisplayView).exists()).toBe(false)
+    expect(app.findComponent(DisplayView).exists()).toBe(false)
     expect(PreviewPeer.all[0]!.closed).toBe(true)
     expect(socket.sent.filter((message) => message.t === 'displayStop')).toHaveLength(1)
+  })
+
+  it('moves within the phone controls and distinguishes a drag from a tap', async () => {
+    const { app, DisplayView, media, settings, socket } = await pinDisplay()
+    settings.tab = 'trackpad'
+    await nextTick()
+    const panel = app.getComponent(DisplayView).element as HTMLElement
+    const parent = panel.parentElement!
+    Object.defineProperties(parent, {
+      clientWidth: { value: 360 },
+      clientHeight: { value: 520 },
+    })
+    Object.defineProperties(panel, {
+      offsetParent: { value: parent },
+      offsetWidth: { value: 160 },
+      offsetHeight: { value: 90 },
+    })
+    const surface = app.get('button[aria-label="Expand display preview"]')
+    vi.spyOn(surface.element as HTMLElement, 'setPointerCapture').mockImplementation(() => {})
+    const pointer = (type: string, x: number, y: number) => {
+      surface.element.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, button: 0, clientX: x, clientY: y, pointerId: 1, pointerType: 'touch',
+      }))
+    }
+
+    expect(panel.style.transform).toBe('translate(-100%, -100%)')
+    pointer('pointerdown', 260, 470)
+    pointer('pointermove', 230, 420)
+    await nextTick()
+    expect(panel.style.transform).not.toBe('translate(-100%, -100%)')
+    pointer('pointerup', -100, -100)
+    await surface.trigger('click', { detail: 1 })
+    expect(panel.style.transform).toBe('translate(0%, 0%)')
+    expect(settings.tab).toBe('trackpad')
+
+    await surface.trigger('keydown', { key: 'ArrowRight' })
+    const position = panel.style.transform
+    expect(position).not.toBe('translate(0%, 0%)')
+    settings.tab = 'deck'
+    await nextTick()
+    expect(panel.style.transform).toBe(position)
+    expect(app.getComponent(DisplayView).get('video').element).toBe(media)
+    expect(PreviewPeer.all).toHaveLength(1)
+    expect(socket.sent.filter((message) => message.t === 'displayTap')).toHaveLength(0)
+
+    pointer('pointerdown', 70, 40)
+    pointer('pointerup', 70, 40)
+    await surface.trigger('click', { detail: 1 })
+    expect(settings.tab).toBe('display')
   })
 })
 

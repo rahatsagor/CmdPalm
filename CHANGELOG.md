@@ -30,7 +30,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Dictate directly from the Trackpad with the microphone button on an encrypted connection.
 - Turn on **Simple typing layout** in Keyboard settings to make more room for the trackpad while using the phone keyboard.
 - New Home Screen shortcuts include the Mac’s name so you can tell your Macs apart.
-- Pin a live Display preview to keep it visible while you use other CmdPalm tabs.
+- Pin a live Display preview to keep it visible while you use other CmdPalm tabs. Drag it to move it out of the way.
 - Turn on **Tap display to click** in Display options to click directly on the live picture.
 - Touch and hold an open app in Apps to move its front window to another display.
 - Link Deck pages to Mac apps and turn on **Follow active app** to show the right shortcuts automatically. Pin a page to keep it in view, or add a starter page for Keynote or VS Code.
