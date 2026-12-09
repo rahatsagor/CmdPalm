@@ -43,7 +43,7 @@ const emit = defineEmits<{ close: [] }>()
 const secure = computed(() => state.features.secure || location.protocol === 'https:')
 const dictationHelp = computed(() => {
   if (state.features.voice && voiceSupported()) {
-    return 'Dictation is ready. Tap the microphone button in the typing panel to dictate onto your Mac.'
+    return 'Dictation is ready. Tap the microphone on the Trackpad or in the typing panel to dictate onto your Mac.'
   }
   if (!secure.value) {
     return state.features.voice

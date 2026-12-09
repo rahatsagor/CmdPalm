@@ -1,24 +1,57 @@
 <script setup lang="ts">
-import { Keyboard, KeyboardOff } from '@lucide/vue'
-import { computed, nextTick, ref } from 'vue'
+import { Keyboard, KeyboardOff, Mic, Square } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import ClickBar from '@/components/ClickBar.vue'
 import Composer from '@/components/Composer.vue'
 import ModifierStrip from '@/components/ModifierStrip.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
+import { state } from '@/lib/connection'
+import { haptic } from '@/lib/haptics'
+import { onPageHidden } from '@/lib/heldPointers'
+import { modifiers, typeText } from '@/lib/input'
 import { layout } from '@/lib/layout'
 import { settings } from '@/lib/settings'
+import { startVoice, stopVoice, voice, voiceSupported } from '@/lib/voice'
 
 const typing = ref(false)
 const composer = ref<InstanceType<typeof Composer>>()
 const touched = ref(false)
+const micUsed = ref(false)
+const micAvailable = computed(() => location.protocol === 'https:' && state.features.voice && voiceSupported())
+const micOn = computed(() => micUsed.value && (voice.starting || voice.active))
+const showClickRow = computed(() => !typing.value && (settings.clickButtons || micAvailable.value))
 
-// On a landscape phone the click buttons sit right of the trackpad.
-const atEdge = computed(() => !layout.compact || typing.value || settings.scrollStripSide !== 'right' || !settings.clickButtons)
+// In landscape the click and dictation controls sit right of the trackpad.
+const atEdge = computed(() => !layout.compact || settings.scrollStripSide !== 'right' || !showClickRow.value)
+
+function toggleDictation() {
+  if (micOn.value) {
+    void stopVoice()
+    return
+  }
+  micUsed.value = true
+  haptic('medium')
+  let addSpace = false
+  void startVoice((phrase) => {
+    modifiers.clearLatched()
+    if (typeText(addSpace && !/^\s/.test(phrase) ? ` ${phrase}` : phrase)) addSpace = !/\s$/.test(phrase)
+  })
+}
+
+function cancelDictation() {
+  if (!micUsed.value) return
+  micUsed.value = false
+  void stopVoice(true)
+}
+onDeactivated(cancelDictation)
+onBeforeUnmount(cancelDictation)
+onPageHidden(cancelDictation)
 
 async function toggleTyping() {
   typing.value = !typing.value
   if (typing.value) {
+    cancelDictation()
     await nextTick()
     composer.value?.focus()
   }
@@ -56,8 +89,25 @@ async function toggleTyping() {
         </div>
       </TrackpadSurface>
 
-      <ClickBar v-if="settings.clickButtons && !typing" :vertical="layout.compact" />
+      <div v-if="showClickRow" class="flex min-w-0 shrink-0 gap-1.5" :class="layout.compact && 'flex-col'">
+        <ClickBar v-if="settings.clickButtons" class="min-h-0 flex-1" :vertical="layout.compact" />
+        <button
+          v-if="micAvailable"
+          type="button"
+          class="grid h-14 min-w-14 shrink-0 place-items-center rounded-2xl border border-line transition-colors"
+          :class="micOn ? 'bg-bad text-white' : 'bg-pad text-muted'"
+          :aria-label="micOn ? 'Stop dictation' : 'Dictate'"
+          @click="toggleDictation"
+        >
+          <Square v-if="micOn" :size="16" fill="currentColor" />
+          <Mic v-else :size="20" />
+        </button>
+      </div>
     </div>
+
+    <p v-if="micUsed && (micOn || voice.error)" class="truncate px-2 text-center text-[13px] text-muted" role="status">
+      {{ voice.error || (voice.starting ? 'Opening microphone…' : voice.partial || 'Listening…') }}
+    </p>
 
     <div v-if="typing">
       <Composer ref="composer" />

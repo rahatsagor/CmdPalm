@@ -9,6 +9,7 @@ const RATE = 16000
 
 export const voice = reactive({
   active: false,
+  starting: false,
   partial: '',
   error: '',
   level: 0,
@@ -21,7 +22,6 @@ const dictations = new Map<number, (text: string) => void>()
 let nextId = 0
 let activeId: number | null = null
 let lastStoppedId: number | null = null
-let starting = false
 /** Bumped by every stop, so a start still awaiting the microphone knows it was cancelled. */
 let generation = 0
 let finishing: Promise<void> | null = null
@@ -80,7 +80,7 @@ export async function startVoice(onFinal: (text: string) => void, locale = navig
     await finishing
     if (waitingGeneration !== generation) return
   }
-  if (voice.active || starting) return
+  if (voice.active || voice.starting) return
   voice.error = ''
   voice.partial = ''
   // Reconnecting keeps the last features; a start now would never reach the Mac.
@@ -100,7 +100,7 @@ export async function startVoice(onFinal: (text: string) => void, locale = navig
     voice.error = 'The microphone needs a secure connection. Open CmdPalm over HTTPS.'
     return
   }
-  starting = true
+  voice.starting = true
   const run = ++generation
   // Held locally until the start completes; a stop meanwhile cannot see them.
   let media: MediaStream | null = null
@@ -166,7 +166,7 @@ export async function startVoice(onFinal: (text: string) => void, locale = navig
     voice.error = error instanceof DOMException && error.name === 'NotAllowedError' ? 'Microphone access was denied.' : 'Could not start the microphone.'
     await stopVoice(true, false)
   } finally {
-    if (run === generation) starting = false
+    if (run === generation) voice.starting = false
   }
 }
 
@@ -183,7 +183,7 @@ export async function stopVoice(cancel = false, notifyMac = true) {
     return finishing
   }
   const run = ++generation
-  starting = false
+  voice.starting = false
   const id = activeId
   activeId = null
   if (id !== null) lastStoppedId = id

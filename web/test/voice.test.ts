@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeSocket, lastSocket, welcome } from './fakeSocket'
 
@@ -56,6 +57,28 @@ afterEach(() => {
 })
 
 describe('voice typing', () => {
+  it('dictates directly from the Trackpad and drops late phrases after leaving it', async () => {
+    vi.stubGlobal('location', new URL('https://studio.local'))
+    const socket = connected()
+    const { default: TrackpadView } = await import('../src/views/TrackpadView.vue')
+    const { settings } = await import('../src/lib/settings')
+    settings.clickButtons = false
+    const view = mount(TrackpadView)
+    await view.get('button[aria-label="Dictate"]').trigger('click')
+    microphone.shift()!(fakeStream())
+    await flushPromises()
+    expect(view.get('[role="status"]').text()).toBe('Listening…')
+    const id = socket.sent.find((message) => message.t === 'voiceStart')!.id
+    socket.receive({ t: 'voice', id, state: 'listening', text: 'first phrase', final: true })
+    socket.receive({ t: 'voice', id, state: 'listening', text: 'second phrase', final: true })
+    view.unmount()
+    socket.receive({ t: 'voice', id, state: 'stopped', text: 'late phrase', final: true })
+    expect(socket.sent.filter((message) => message.t === 'text')).toMatchObject([
+      { text: 'first phrase' }, { text: ' second phrase' },
+    ])
+    expect(socket.sent).toContainEqual({ t: 'voiceStop', id, cancel: true })
+  })
+
   it('ignores an old dictation stop after the next microphone is fully running', async () => {
     const socket = connected()
     const previous: string[] = []
