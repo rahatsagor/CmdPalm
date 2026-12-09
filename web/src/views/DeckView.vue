@@ -8,7 +8,7 @@ import HapticSwitch from '@/components/HapticSwitch.vue'
 import Sheet from '@/components/Sheet.vue'
 import TileFace from '@/components/TileFace.vue'
 import { notify, onMessage, runAction, send, state } from '@/lib/connection'
-import { LIMITS, STARTER_PAGES, clone, deckHistory, makeStarterPage, newId, newPage, newTile, redoDeck, saveDeck, undoDeck } from '@/lib/deck'
+import { LIMITS, STARTER_PAGES, clone, deckHistory, makeStarterPage, newId, newPage, newTile, pageForApp, redoDeck, saveDeck, undoDeck } from '@/lib/deck'
 import { REFERENCE_WIDTH, deckColumns, tileWidth } from '@/lib/deckGrid'
 import { haptic } from '@/lib/haptics'
 import { onPageHidden } from '@/lib/heldPointers'
@@ -33,7 +33,7 @@ const visible = ref(false)
 const activeApp = ref<string | null>(null)
 const followEnabled = computed(() => settings.deckFollowApp && state.features.activeApp)
 const trackingApp = computed(() => !!followEnabled.value && visible.value && !settings.deckPinned && state.status === 'connected')
-const matchedPage = computed(() => trackingApp.value && activeApp.value ? pages.value.find((page) => page.appId === activeApp.value)?.id : undefined)
+const matchedPage = computed(() => trackingApp.value && activeApp.value ? pageForApp(pages.value, activeApp.value)?.id : undefined)
 const pendingPage = ref<string>()
 const scrolling = ref(false)
 const pageTouches = reactive(new Set<number>())

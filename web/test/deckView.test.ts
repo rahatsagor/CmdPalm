@@ -114,6 +114,30 @@ describe('DeckView', () => {
     view.unmount()
   })
 
+  it.each([
+    ['com.apple.iWork.Keynote', 'com.apple.Keynote'],
+    ['com.apple.Keynote', 'com.apple.iWork.Keynote'],
+  ])('follows a page linked to %s when %s is active', async (linked, active) => {
+    const { socket, settings, view } = await deckView('essentials')
+    socket.receive({ t: 'features', features: { ...welcome.features, activeApp: true } })
+    socket.receive({ t: 'deck', revision: 1, deck: { ...deck, pages: [
+      deck.pages[0],
+      { ...deck.pages[1], appId: linked },
+    ] } })
+    settings.deckFollowApp = true
+    socket.receive({ t: 'activeApp', appId: active })
+    await nextTick()
+    expect(settings.deckPage).toBe('apps')
+
+    socket.receive({ t: 'deck', revision: 2, deck: { ...deck, pages: [
+      { ...deck.pages[0], appId: active },
+      { ...deck.pages[1], appId: linked },
+    ] } })
+    await nextTick()
+    expect(settings.deckPage).toBe('essentials')
+    view.unmount()
+  })
+
   it('adds a linked starter page without altering the existing deck', async () => {
     const { view, settings } = await deckView('essentials')
     await view.findAll('button').find((button) => button.text() === 'Edit')!.trigger('click')
@@ -123,7 +147,7 @@ describe('DeckView', () => {
     await flushPromises()
     expect(conn.state.deck?.pages.slice(0, 2)).toEqual(deck.pages)
     const starter = conn.state.deck?.pages[2]
-    expect(starter).toMatchObject({ appId: 'com.apple.iWork.Keynote', name: 'Keynote' })
+    expect(starter).toMatchObject({ appId: 'com.apple.Keynote', name: 'Keynote' })
     expect(starter?.tiles.map((tile) => tile.label)).toEqual(['Previous slide', 'Next slide', 'Black screen'])
     expect(settings.deckPage).toBe(starter?.id)
     view.unmount()

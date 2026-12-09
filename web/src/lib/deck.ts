@@ -209,12 +209,23 @@ export function newTile(action: Action, label = ''): Tile {
   return { id: newId(), label, action }
 }
 
+const KEYNOTE_APP_ID = 'com.apple.Keynote'
+const LEGACY_KEYNOTE_APP_ID = 'com.apple.iWork.Keynote'
+
+/** Keep existing page links working across the two Keynote releases. */
+export function pageForApp(pages: DeckPage[], appId: string): DeckPage | undefined {
+  const exact = pages.find((page) => page.appId === appId)
+  if (exact) return exact
+  if (appId === KEYNOTE_APP_ID) return pages.find((page) => page.appId === LEGACY_KEYNOTE_APP_ID)
+  if (appId === LEGACY_KEYNOTE_APP_ID) return pages.find((page) => page.appId === KEYNOTE_APP_ID)
+}
+
 type StarterPage = { name: string; appId: string; tiles: Omit<Tile, 'id'>[] }
 
 export const STARTER_PAGES: StarterPage[] = [
   {
     name: 'Keynote',
-    appId: 'com.apple.iWork.Keynote',
+    appId: KEYNOTE_APP_ID,
     tiles: [
       { label: 'Previous slide', icon: { kind: 'symbol', name: 'arrow-left' }, action: { kind: 'keys', code: Key.Left, mods: 0 } },
       { label: 'Next slide', icon: { kind: 'symbol', name: 'arrow-right' }, action: { kind: 'keys', code: Key.Right, mods: 0 } },
