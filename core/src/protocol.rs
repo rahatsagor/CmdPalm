@@ -299,6 +299,9 @@ pub enum ClientMessage {
     /// Release every key and button this device holds.
     Release,
     Apps,
+    FollowActiveApp {
+        enabled: bool,
+    },
     AppAction {
         id: String,
         op: AppOp,
@@ -435,6 +438,7 @@ pub struct Features {
     pub display_original: bool,
     pub display_tap: bool,
     pub window_moves: bool,
+    pub active_app: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
@@ -546,6 +550,9 @@ pub enum ServerMessage {
         apps: Vec<AppEntry>,
     },
     AppsChanged,
+    ActiveApp {
+        app_id: Option<String>,
+    },
     WindowDisplays {
         id: u32,
         displays: Vec<DisplayInfo>,

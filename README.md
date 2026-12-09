@@ -153,6 +153,9 @@ system actions, Shortcuts automations, mouse clicks and multi-step
 sequences that run in order, shared by all your devices. Shell commands work
 too, once you allow them.
 Tap Edit and drag the page tabs to reorder them across your devices.
+Link a page to a Mac app and turn on **Follow active app** in Deck settings
+to switch to its first linked page when the app comes forward. Pin the current
+page to hold it in view. Edit also offers starter pages for Keynote and VS Code.
 Undo and redo in the Edit toolbar recover accepted edits, including deleted
 buttons and pages. Changes from another device clear this device’s Undo history.
 App buttons offer **Show / hide**, **Open**, **Hide** and **Quit**.

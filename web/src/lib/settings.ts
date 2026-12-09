@@ -48,6 +48,7 @@ export interface Settings {
   simpleTyping: boolean
   /** Deck button size on this device, relative to a phone held upright. */
   deckButtonSize: number
+  deckFollowApp: boolean
   haptics: boolean
   /** A tap felt on each key press. */
   keyHaptics: boolean
@@ -58,6 +59,7 @@ export interface Settings {
   deviceName: string
   tab: Tab
   deckPage: string
+  deckPinned: boolean
 }
 
 export type Tab = 'trackpad' | 'keyboard' | 'display' | 'deck' | 'apps' | 'media'
@@ -122,6 +124,7 @@ export function defaultSettings(): Settings {
     liveTyping: true,
     simpleTyping: false,
     deckButtonSize: 1,
+    deckFollowApp: false,
     haptics: true,
     keyHaptics: true,
     theme: 'system',
@@ -131,6 +134,7 @@ export function defaultSettings(): Settings {
     deviceName: '',
     tab: 'trackpad',
     deckPage: '',
+    deckPinned: false,
   }
 }
 

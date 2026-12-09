@@ -4,8 +4,9 @@
 import { reactive, watch } from 'vue'
 import { notify, onMessage, send, state } from './connection'
 import { MEDIA, SYSTEM } from './actions'
+import { Key } from './keys'
 import { equalJson } from './value'
-import type { Action, Deck, DeckPage, Tile } from './protocol'
+import { Mod, type Action, type Deck, type DeckPage, type Tile } from './protocol'
 
 export const LIMITS = { pages: 24, tiles: 64, label: 80, text: 4096, name: 512, steps: 64, depth: 3, delayMs: 10_000,
   // The whole deck as compact JSON; matches the Mac's MAX_DECK_BYTES.
@@ -206,6 +207,37 @@ export function newPage(name: string, columns = 4): DeckPage {
 
 export function newTile(action: Action, label = ''): Tile {
   return { id: newId(), label, action }
+}
+
+type StarterPage = { name: string; appId: string; tiles: Omit<Tile, 'id'>[] }
+
+export const STARTER_PAGES: StarterPage[] = [
+  {
+    name: 'Keynote',
+    appId: 'com.apple.iWork.Keynote',
+    tiles: [
+      { label: 'Previous slide', icon: { kind: 'symbol', name: 'arrow-left' }, action: { kind: 'keys', code: Key.Left, mods: 0 } },
+      { label: 'Next slide', icon: { kind: 'symbol', name: 'arrow-right' }, action: { kind: 'keys', code: Key.Right, mods: 0 } },
+      { label: 'Black screen', icon: { kind: 'symbol', name: 'monitor' }, action: { kind: 'keys', code: Key.B, mods: 0, char: 'b' } },
+    ],
+  },
+  {
+    name: 'VS Code',
+    appId: 'com.microsoft.VSCode',
+    tiles: [
+      { label: 'Go to File', icon: { kind: 'symbol', name: 'file-text' }, action: { kind: 'keys', code: Key.P, mods: Mod.Command, char: 'p' } },
+      { label: 'Find in Files', icon: { kind: 'symbol', name: 'search' }, action: { kind: 'keys', code: Key.F, mods: Mod.Command | Mod.Shift, char: 'f' } },
+      { label: 'Terminal', icon: { kind: 'symbol', name: 'terminal' }, action: { kind: 'keys', code: Key.Grave, mods: Mod.Control } },
+    ],
+  },
+]
+
+export function makeStarterPage(starter: StarterPage): DeckPage {
+  return {
+    ...newPage(starter.name, 3),
+    appId: starter.appId,
+    tiles: starter.tiles.map((tile) => ({ ...tile, id: newId() })),
+  }
 }
 
 /** Add a tile to the page the user last looked at. Returns the page name,

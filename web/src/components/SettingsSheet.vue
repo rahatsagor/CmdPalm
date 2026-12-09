@@ -415,10 +415,15 @@ const times = (v: number) => `${v.toFixed(1)}×`
             <p class="pb-3 text-[13px] leading-snug text-muted">
               Smaller buttons fit more on a page. Wider screens, like a phone turned sideways, show more columns.
             </p>
+            <Toggle
+              v-if="state.features.activeApp"
+              v-model="settings.deckFollowApp"
+              label="Follow active app"
+              hint="Switch Deck to the page linked to the Mac app in front."
+            />
           </section>
           <p class="mt-4 text-[13px] leading-relaxed text-muted">
-            To add or arrange shortcuts, open Deck and tap Edit. Deck pages are shared across devices paired with this Mac; button size is set
-            separately here.
+            To add or arrange shortcuts and link pages to apps, open Deck and tap Edit. These preferences apply to this device.
           </p>
         </template>
       </section>

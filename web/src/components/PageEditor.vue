@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, Minus, Plus, Trash2 } from '@lucide/vue'
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { appNames, loadApps } from '@/lib/apps'
+import { state } from '@/lib/connection'
 import { LIMITS } from '@/lib/deck'
 import type { DeckPage } from '@/lib/protocol'
+import AppPicker from './AppPicker.vue'
 import Sheet from './Sheet.vue'
 
 const props = defineProps<{ page: DeckPage; index: number; count: number; busy?: boolean }>()
 const emit = defineEmits<{
-  save: [values: { name: string; columns: number }]
+  save: [values: { name: string; columns: number; appId?: string }]
   move: [by: number]
   remove: []
   close: []
@@ -15,11 +18,20 @@ const emit = defineEmits<{
 
 const name = ref(props.page.name)
 const columns = ref(props.page.columns)
+const appId = ref(props.page.appId)
+const choosingApp = ref(false)
 const confirming = ref(false)
+const appName = computed(() => appId.value && (appNames.value.get(appId.value) || appId.value))
+onMounted(() => { if (appId.value) loadApps() })
+
+function chooseApp(id: string) {
+  appId.value = id
+  choosingApp.value = false
+}
 
 function save() {
   if (props.busy) return
-  emit('save', { name: name.value.trim().slice(0, LIMITS.label) || 'Page', columns: columns.value })
+  emit('save', { name: name.value.trim().slice(0, LIMITS.label) || 'Page', columns: columns.value, appId: appId.value })
 }
 </script>
 
@@ -52,6 +64,18 @@ function save() {
       <p class="pt-1 pb-3 text-[13px] leading-snug text-muted">
         On a phone held upright. Wider screens fit more, and Settings → Deck changes the button size on this device.
       </p>
+
+      <div v-if="state.features.activeApp || appId" class="space-y-2 py-2">
+        <p class="text-[15px]">Linked Mac app</p>
+        <p class="text-[13px] leading-snug text-muted">With Follow active app on, Deck shows this page when the app comes to the front.</p>
+        <AppPicker v-if="choosingApp" :selected="appId" @select="chooseApp" />
+        <div v-else class="flex gap-2">
+          <button type="button" class="min-h-11 min-w-0 flex-1 truncate rounded-xl bg-surface-2 px-3 text-left text-[14px]" @click="choosingApp = true">
+            {{ appName || 'Choose app' }}
+          </button>
+          <button v-if="appId" type="button" class="min-h-11 shrink-0 rounded-xl bg-surface-2 px-3 text-[14px] text-muted" @click="appId = undefined">Unlink</button>
+        </div>
+      </div>
 
       <div class="flex gap-2 py-3">
         <button type="button" class="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-surface-2 text-[14px] disabled:opacity-40" :disabled="index === 0" @click="emit('move', -1)">

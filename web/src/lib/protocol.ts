@@ -131,6 +131,7 @@ export interface DeckPage {
   id: string
   name: string
   columns: number
+  appId?: string
   tiles: Tile[]
 }
 
@@ -179,6 +180,7 @@ export type ClientMessage =
   | { t: 'action'; action: Action; id?: number }
   | { t: 'release' }
   | { t: 'apps' }
+  | { t: 'followActiveApp'; enabled: boolean }
   | { t: 'appAction'; id: string; op: AppOp }
   | { t: 'windowDisplays'; id: number }
   | { t: 'moveWindow'; id: number; appId: string; displayId: string }
@@ -221,6 +223,7 @@ export interface Features {
   displayOriginal?: boolean
   displayTap?: boolean
   windowMoves?: boolean
+  activeApp?: boolean
 }
 
 export interface KeyCap {
@@ -279,6 +282,7 @@ export type ServerMessage =
   | { t: 'pong'; id: number }
   | { t: 'apps'; apps: AppEntry[] }
   | { t: 'appsChanged' }
+  | { t: 'activeApp'; appId: string | null }
   | { t: 'windowDisplays'; id: number; displays: DisplayInfo[]; message?: string }
   | { t: 'displayAccess'; allowed: boolean }
   | { t: 'displayRequest'; id: number; state: string; message?: string }

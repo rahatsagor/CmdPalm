@@ -221,6 +221,7 @@ pub(crate) async fn run<S>(
             id,
             LiveSession {
                 display_epoch: 0,
+                follows_active_app: false,
                 info: ConnectedDevice {
                     session: id,
                     device_id: device.id.clone(),
@@ -822,6 +823,10 @@ impl Connection {
                 });
                 None
             }
+            ClientMessage::FollowActiveApp { enabled } => {
+                self.shared.follow_active_app(self.id, enabled);
+                None
+            }
             ClientMessage::DeckSave { deck, id, revision } => {
                 if let Err(err) = deck.validate() {
                     return Some(self.deck_result(id, false, Some(err.to_string())));
@@ -1038,6 +1043,7 @@ fn paused_reply(message: &ClientMessage) -> Option<Option<ServerMessage>> {
         | ClientMessage::Ping { .. }
         | ClientMessage::Release
         | ClientMessage::Apps
+        | ClientMessage::FollowActiveApp { .. }
         | ClientMessage::WindowDisplays { .. }
         | ClientMessage::DeckSave { .. }
         | ClientMessage::SettingsSave { .. }

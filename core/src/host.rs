@@ -47,6 +47,7 @@ pub(crate) const STOPPED_SHARING: &str = "The Mac stopped sharing.";
 pub(crate) struct LiveSession {
     pub info: ConnectedDevice,
     pub display_epoch: u64,
+    pub follows_active_app: bool,
     /// Authorizes HTTP requests (app icons) made on behalf of this session.
     pub key: String,
     pub tx: mpsc::UnboundedSender<Outgoing>,
@@ -66,6 +67,7 @@ pub(crate) struct State {
     pub volume: Option<VolumeState>,
     pub paused: bool,
     pub caps_lock: bool,
+    pub active_app: Option<String>,
     pub sessions: HashMap<SessionId, LiveSession>,
     pub approvals: HashMap<u64, PendingApproval>,
 }
@@ -154,6 +156,7 @@ impl Shared {
                 volume: None,
                 paused: false,
                 caps_lock: engine.caps_lock().unwrap_or(false),
+                active_app: None,
                 sessions: HashMap::new(),
                 approvals: HashMap::new(),
             }),
@@ -307,6 +310,17 @@ impl Shared {
         self.interrupts.should_stop(session) || !self.state().sessions.contains_key(&session)
     }
 
+    pub fn follow_active_app(&self, session: SessionId, enabled: bool) {
+        let mut state = self.state();
+        let app_id = state.active_app.clone();
+        if let Some(live) = state.sessions.get_mut(&session) {
+            live.follows_active_app = enabled;
+            if enabled {
+                let _ = live.tx.send(Outgoing::Message(ServerMessage::ActiveApp { app_id }));
+            }
+        }
+    }
+
     pub fn features(&self, secure: bool) -> Features {
         let config = self.config();
         Features {
@@ -319,6 +333,7 @@ impl Shared {
             display_original: true,
             display_tap: true,
             window_moves: self.delegate.supports_window_moves(),
+            active_app: true,
         }
     }
 
@@ -831,6 +846,18 @@ impl CoreHost {
     /// Apps launched, quit, hid or changed focus.
     pub fn apps_changed(&self) {
         self.shared.broadcast(ServerMessage::AppsChanged);
+    }
+
+    pub fn set_active_app(&self, id: Option<String>) {
+        let id = id.filter(|id| crate::deck::valid_app_id(id));
+        let mut state = self.shared.state();
+        if state.active_app == id {
+            return;
+        }
+        state.active_app.clone_from(&id);
+        for live in state.sessions.values().filter(|live| live.follows_active_app) {
+            let _ = live.tx.send(Outgoing::Message(ServerMessage::ActiveApp { app_id: id.clone() }));
+        }
     }
 
     pub fn set_input_timing(&self, repeat_delay_ms: u32, repeat_interval_ms: u32, double_click_ms: u32) {

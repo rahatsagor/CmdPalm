@@ -14,10 +14,10 @@ import { defaultSettings, migrate, settings, type GestureMap, type GestureSlot, 
 /**
  * Never saved on the Mac or copied from another device: the name the Mac knows
  * this device by, whether to remember it (a choice made per device, e.g. for a
- * shared tablet), and where the person left off (tab and deck page). The
+ * shared tablet), and where the person left off (tab, deck page and its pin). The
  * active custom keyboard is left out for the same reason.
  */
-export const UNSYNCED = ['version', 'deviceName', 'rememberDevice', 'tab', 'deckPage'] as const
+export const UNSYNCED = ['version', 'deviceName', 'rememberDevice', 'tab', 'deckPage', 'deckPinned'] as const
 
 export type SyncedPrefs = Omit<Settings, (typeof UNSYNCED)[number]>
 export type SyncedSettings = {
@@ -40,7 +40,7 @@ export const COPY_CATEGORIES = [
     id: 'keyboard', label: 'Keyboard settings', hint: 'Keyboard mode, typing and key repeat',
     keys: ['keyboard', 'functionRow', 'sidewaysKeyboard', 'sidewaysTurn', 'keyRepeat', 'textMode', 'liveTyping', 'simpleTyping'],
   },
-  { id: 'deck', label: 'Deck button size', hint: 'Button size on this device', keys: ['deckButtonSize'] },
+  { id: 'deck', label: 'Deck', hint: 'Button size and following the active app', keys: ['deckButtonSize', 'deckFollowApp'] },
   {
     id: 'display', label: 'Display', hint: 'Viewing controls, quality and preview space',
     keys: ['displayControls', 'displayQuality', 'displaySplit', 'displayId', 'displayTapToClick'],

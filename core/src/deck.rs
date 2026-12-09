@@ -40,6 +40,8 @@ pub struct DeckPage {
     /// Preferred columns on a phone in portrait; tablets scale up.
     #[serde(default = "default_columns")]
     pub columns: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
     pub tiles: Vec<Tile>,
 }
 
@@ -173,6 +175,9 @@ impl Deck {
             if !(1..=8).contains(&page.columns) {
                 return Err(within(invalid("Pages can have 1 to 8 columns."), on_page));
             }
+            if page.app_id.as_deref().is_some_and(|id| !valid_app_id(id)) {
+                return Err(within(invalid("Choose a valid Mac app for this page."), on_page));
+            }
             if page.tiles.len() > MAX_TILES {
                 return Err(DeckError::TooLarge);
             }
@@ -201,6 +206,10 @@ impl Deck {
         }
         Ok(())
     }
+}
+
+pub(crate) fn valid_app_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= MAX_NAME && !id.chars().any(char::is_control)
 }
 
 fn check_label(label: &str) -> Result<(), DeckError> {
@@ -359,8 +368,14 @@ impl Default for Deck {
         Deck {
             version: DECK_VERSION,
             pages: vec![
-                DeckPage { id: "essentials".into(), name: "Essentials".into(), columns: 4, tiles: essentials },
-                DeckPage { id: "apps".into(), name: "Apps".into(), columns: 4, tiles: apps },
+                DeckPage {
+                    id: "essentials".into(),
+                    name: "Essentials".into(),
+                    columns: 4,
+                    app_id: None,
+                    tiles: essentials,
+                },
+                DeckPage { id: "apps".into(), name: "Apps".into(), columns: 4, app_id: None, tiles: apps },
             ],
         }
     }

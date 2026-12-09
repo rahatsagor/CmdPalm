@@ -78,6 +78,75 @@ function dialogButton(text: string): HTMLButtonElement {
 }
 
 describe('DeckView', () => {
+  it('follows linked apps after a press finishes, and holds the page when pinned', async () => {
+    const { socket, settings, view } = await deckView('essentials')
+    socket.receive({ t: 'features', features: { ...welcome.features, activeApp: true } })
+    socket.receive({ t: 'deck', revision: 1, deck: { ...deck, pages: [
+      { ...deck.pages[0], appId: 'com.apple.finder' },
+      { ...deck.pages[1], appId: 'com.apple.Safari' },
+    ] } })
+    expect(socket.sent.some((message) => message.t === 'followActiveApp')).toBe(false)
+    settings.deckFollowApp = true
+    await nextTick()
+    expect(socket.sent).toContainEqual({ t: 'followActiveApp', enabled: true })
+    expect(socket.sent.some((message) => message.t === 'apps')).toBe(false)
+
+    pointer(tile('Mute'), 'pointerdown')
+    socket.receive({ t: 'activeApp', appId: 'com.apple.Safari' })
+    await nextTick()
+    expect(settings.deckPage).toBe('essentials')
+    pointer(tile('Mute'), 'pointerup')
+    await nextTick()
+    expect(settings.deckPage).toBe('apps')
+    expect(socket.sent).toContainEqual(expect.objectContaining({ t: 'action', action: { kind: 'media', key: 'mute' } }))
+
+    const pin = view.get('button[aria-label="Pin Deck page"]')
+    await pin.trigger('click')
+    expect(pin.attributes('aria-pressed')).toBe('true')
+    expect(socket.sent).toContainEqual({ t: 'followActiveApp', enabled: false })
+    socket.receive({ t: 'activeApp', appId: 'com.apple.finder' })
+    await nextTick()
+    expect(settings.deckPage).toBe('apps')
+    await pin.trigger('click')
+    socket.receive({ t: 'activeApp', appId: 'com.apple.finder' })
+    await nextTick()
+    expect(settings.deckPage).toBe('essentials')
+    view.unmount()
+  })
+
+  it('adds a linked starter page without altering the existing deck', async () => {
+    const { view, settings } = await deckView('essentials')
+    await view.findAll('button').find((button) => button.text() === 'Edit')!.trigger('click')
+    await view.get('button[aria-label="Add starter page"]').trigger('click')
+    const dialog = document.querySelector('[role="dialog"][aria-label="Starter pages"]')!
+    Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim().startsWith('Keynote'))!.click()
+    await flushPromises()
+    expect(conn.state.deck?.pages.slice(0, 2)).toEqual(deck.pages)
+    const starter = conn.state.deck?.pages[2]
+    expect(starter).toMatchObject({ appId: 'com.apple.iWork.Keynote', name: 'Keynote' })
+    expect(starter?.tiles.map((tile) => tile.label)).toEqual(['Previous slide', 'Next slide', 'Black screen'])
+    expect(settings.deckPage).toBe(starter?.id)
+    view.unmount()
+  })
+
+  it('saves an app link on an existing page through the page editor', async () => {
+    const { socket, view } = await deckView('essentials')
+    socket.receive({ t: 'features', features: { ...welcome.features, activeApp: true } })
+    await view.findAll('button').find((button) => button.text() === 'Edit')!.trigger('click')
+    await view.get('[data-group-id="essentials"]').trigger('click')
+    dialogButton('Choose app').click()
+    await nextTick()
+    socket.receive({ t: 'apps', apps: [{ id: 'com.apple.Notes', name: 'Notes', running: false, active: false, hidden: false }] })
+    await nextTick()
+    dialogButton('Notes').click()
+    await nextTick()
+    dialogButton('Done').click()
+    await flushPromises()
+    expect(conn.state.deck?.pages[0]).toMatchObject({ id: 'essentials', appId: 'com.apple.Notes' })
+    expect(conn.state.deck?.pages[1]).toEqual(deck.pages[1])
+    view.unmount()
+  })
+
   it('runs the pressed tile by id when another device reorders before the finger lifts', async () => {
     const { socket, view } = await deckView('essentials')
     pointer(tile('Mute'), 'pointerdown')

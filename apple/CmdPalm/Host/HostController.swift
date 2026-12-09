@@ -447,10 +447,12 @@ final class HostController {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let rescan = isMount || (launchedID != nil && !self.bridge.apps.contains(bundleID: launchedID!))
+                    if !isMount { self.sendActiveApp() }
                     self.appsDidChange(rescan: rescan)
                 }
             })
         }
+        sendActiveApp()
 
         // Host and computer names can change in System Settings → Sharing.
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -465,6 +467,11 @@ final class HostController {
             }
         }
         network.start(queue: DispatchQueue(label: "app.cmdpalm.network"))
+    }
+
+    private func sendActiveApp() {
+        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        host.setActiveApp(id: bundleID == Bundle.main.bundleIdentifier ? nil : bundleID)
     }
 
     private func refreshNames() {

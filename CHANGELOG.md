@@ -33,6 +33,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Pin a live Display preview to keep it visible while you use other CmdPalm tabs.
 - Turn on **Tap display to click** in Display options to click directly on the live picture.
 - Touch and hold an open app in Apps to move its front window to another display.
+- Link Deck pages to Mac apps and turn on **Follow active app** to show the right shortcuts automatically. Pin a page to keep it in view, or add a starter page for Keynote or VS Code.
 - The phone app loads faster on slow connections because the Mac sends its
   compressed files when the browser accepts them.
 - When a browser or proxy checks several cached versions of a phone app file,

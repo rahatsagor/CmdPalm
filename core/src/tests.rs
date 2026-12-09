@@ -1128,6 +1128,37 @@ fn serves_the_web_client_and_guards_icons() {
 }
 
 #[test]
+fn active_app_is_sent_only_to_devices_that_follow_it() {
+    let f = fixture();
+    f.host.set_pin_shown(true);
+    f.host.set_active_app(Some("com.apple.finder".into()));
+    f.rt.block_on(async {
+        let mut following = connect(f.port).await;
+        send(&mut following, hello("following", json!({"method":"pin", "pin":f.host.pairing_info().pin}))).await;
+        assert_eq!(recv_kind(&mut following, "welcome").await["features"]["activeApp"], true);
+        let mut other = connect(f.port).await;
+        send(&mut other, hello("other", json!({"method":"pin", "pin":f.host.pairing_info().pin}))).await;
+        recv_kind(&mut other, "welcome").await;
+
+        send(&mut following, json!({"t":"followActiveApp","enabled":true})).await;
+        assert_eq!(recv_kind(&mut following, "activeApp").await["appId"], "com.apple.finder");
+        f.host.set_active_app(Some("com.apple.Safari".into()));
+        assert_eq!(recv_kind(&mut following, "activeApp").await["appId"], "com.apple.Safari");
+        send(&mut other, json!({"t":"ping","id":1})).await;
+        assert_eq!(recv(&mut other).await, json!({"t":"pong","id":1}));
+
+        send(&mut following, json!({"t":"followActiveApp","enabled":false})).await;
+        send(&mut following, json!({"t":"ping","id":2})).await;
+        assert_eq!(recv(&mut following).await, json!({"t":"pong","id":2}));
+        f.host.set_active_app(None);
+        send(&mut following, json!({"t":"ping","id":3})).await;
+        assert_eq!(recv(&mut following).await, json!({"t":"pong","id":3}));
+        send(&mut following, json!({"t":"followActiveApp","enabled":true})).await;
+        assert_eq!(recv_kind(&mut following, "activeApp").await["appId"], Value::Null);
+    });
+}
+
+#[test]
 fn app_windows_can_move_without_screen_access_and_obey_pause() {
     let f = fixture();
     f.host.set_pin_shown(true);
