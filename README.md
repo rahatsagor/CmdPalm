@@ -168,7 +168,8 @@ running the next step; a failed Shortcut stops the sequence.
 
 #### Apps and media
 Launch, switch, hide and quit apps with their real icons, including apps on
-an external drive. Play, pause and skip, and set the volume, display
+an external drive. Touch and hold an open app to move its front window to
+another display. Play, pause and skip, and set the volume, display
 brightness and keyboard backlight.
 
 </td>

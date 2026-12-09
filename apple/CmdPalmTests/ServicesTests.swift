@@ -2,6 +2,14 @@ import AppKit
 import Testing
 @testable import CmdPalm
 
+@Suite struct WindowManagementTests {
+    @Test func positionsWindowsInTheUsableAreaOfAnExtendedDisplay() {
+        let area = CGRect(x: -1280, y: 24, width: 1280, height: 980)
+        #expect(WindowManagement.centeredPosition(for: CGSize(width: 800, height: 600), in: area) == CGPoint(x: -1040, y: 214))
+        #expect(WindowManagement.centeredPosition(for: CGSize(width: 1600, height: 1200), in: area) == area.origin)
+    }
+}
+
 @Suite struct BundleLicenseTests {
     @Test func shipsAppAndDependencyLicenses() throws {
         let url = try #require(Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt"))

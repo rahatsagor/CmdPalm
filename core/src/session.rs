@@ -14,7 +14,7 @@ use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::actions::{self, Job};
+use crate::actions::{self, Job, JobKind};
 use crate::api::{ApprovalRequest, ConnectedDevice, HostEvent};
 use crate::auth::{self, Verdict};
 use crate::deck::validate_action;
@@ -611,7 +611,11 @@ impl Connection {
         if let Err(err) = validate_action(&action, 0) {
             return Some(ServerMessage::ActionResult { id, ok: false, message: Some(err.to_string()) });
         }
-        match self.jobs.try_send(Job { action, id }) {
+        self.queue_job(JobKind::Action(action), id)
+    }
+
+    fn queue_job(&self, kind: JobKind, id: Option<u32>) -> Option<ServerMessage> {
+        match self.jobs.try_send(Job { kind, id }) {
             Ok(()) => None,
             Err(_) => Some(ServerMessage::ActionResult {
                 id,
@@ -764,6 +768,37 @@ impl Connection {
             }
             ClientMessage::Action { action, id } => self.queue(action, id),
             ClientMessage::AppAction { id, op } => self.queue(Action::App { id, op }, None),
+            ClientMessage::WindowDisplays { id } => {
+                let queued = self.try_blocking(move |shared| {
+                    Some(ServerMessage::WindowDisplays {
+                        id,
+                        displays: shared.delegate.window_displays(),
+                        message: None,
+                    })
+                });
+                if queued {
+                    None
+                } else {
+                    Some(ServerMessage::WindowDisplays {
+                        id,
+                        displays: Vec::new(),
+                        message: Some("The Mac is busy. Open this menu again to retry.".into()),
+                    })
+                }
+            }
+            ClientMessage::MoveWindow { id, app_id, display_id } => {
+                if app_id.is_empty() || app_id.len() > 512 || display_id.is_empty() || display_id.len() > 128 {
+                    return Some(ServerMessage::ActionResult {
+                        id: Some(id),
+                        ok: false,
+                        message: Some("Choose an app and a display.".into()),
+                    });
+                }
+                self.queue_job(
+                    JobKind::MoveWindow { app_id, display_id, expires: Instant::now() + Duration::from_secs(8) },
+                    Some(id),
+                )
+            }
             ClientMessage::Release => {
                 self.input(Input::ReleaseAll);
                 None
@@ -1003,6 +1038,7 @@ fn paused_reply(message: &ClientMessage) -> Option<Option<ServerMessage>> {
         | ClientMessage::Ping { .. }
         | ClientMessage::Release
         | ClientMessage::Apps
+        | ClientMessage::WindowDisplays { .. }
         | ClientMessage::DeckSave { .. }
         | ClientMessage::SettingsSave { .. }
         | ClientMessage::SettingsList
@@ -1018,6 +1054,9 @@ fn paused_reply(message: &ClientMessage) -> Option<Option<ServerMessage>> {
         }
         ClientMessage::Action { id, .. } => {
             Some(Some(ServerMessage::ActionResult { id: *id, ok: false, message: Some(PAUSED.into()) }))
+        }
+        ClientMessage::MoveWindow { id, .. } => {
+            Some(Some(ServerMessage::ActionResult { id: Some(*id), ok: false, message: Some(PAUSED.into()) }))
         }
         ClientMessage::AppAction { .. }
         | ClientMessage::Text { .. }

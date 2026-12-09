@@ -432,23 +432,28 @@ export function sendBinary(data: ArrayBuffer): boolean {
   return true
 }
 
-/** Run an action and resolve with the Mac's result. */
-export function runAction(action: Action): Promise<{ ok: boolean; message?: string }> {
+function requestAction(makeMessage: (id: number) => ClientMessage, onTimeout: { ok: boolean; message?: string }) {
   const id = ++actionId
-  return new Promise((resolve) => {
-    if (!send({ t: 'action', action, id })) {
+  return new Promise<{ ok: boolean; message?: string }>((resolve) => {
+    if (!send(makeMessage(id))) {
       resolve({ ok: false, message: 'Not connected to the Mac.' })
       return
     }
-    // The Mac answers every action with an id, but a long one (a shell
-    // command, a queue of steps) may still be running: stop waiting without
-    // calling it a failure. A late failure still arrives as an error notice.
     const timer = setTimeout(() => {
       pendingActions.delete(id)
-      resolve({ ok: true })
+      resolve(onTimeout)
     }, 15000)
     pendingActions.set(id, { resolve, timer })
   })
+}
+
+/** A sequence or shell command can still be running after the wait. */
+export function runAction(action: Action) {
+  return requestAction((id) => ({ t: 'action', action, id }), { ok: true })
+}
+
+export function moveWindow(appId: string, displayId: string) {
+  return requestAction((id) => ({ t: 'moveWindow', id, appId, displayId }), { ok: false, message: 'The Mac hasn’t confirmed the move.' })
 }
 
 const ICON_BUCKETS = [64, 128, 256, 512]

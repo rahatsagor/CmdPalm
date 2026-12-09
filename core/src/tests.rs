@@ -75,6 +75,22 @@ impl HostDelegate for MockDelegate {
         self.opened.lock().unwrap().push(id);
         true
     }
+    fn supports_window_moves(&self) -> bool {
+        true
+    }
+    fn window_displays(&self) -> Vec<crate::protocol::DisplayInfo> {
+        vec![crate::protocol::DisplayInfo {
+            id: "external".into(),
+            name: "External".into(),
+            width: 1920,
+            height: 1080,
+            main: false,
+        }]
+    }
+    fn move_window(&self, _: u64, app_id: String, display_id: String) -> Option<String> {
+        self.call(format!("move {app_id} to {display_id}"));
+        None
+    }
     fn open_url(&self, url: String) -> bool {
         self.call(format!("url {url}"));
         true
@@ -1108,6 +1124,37 @@ fn serves_the_web_client_and_guards_icons() {
         let info = get("/api/info").await;
         assert!(info.contains("\"name\":\"Test Mac\""));
         assert!(get("/cmdpalm.crt").await.starts_with("HTTP/1.1 200"));
+    });
+}
+
+#[test]
+fn app_windows_can_move_without_screen_access_and_obey_pause() {
+    let f = fixture();
+    f.host.set_pin_shown(true);
+    f.rt.block_on(async {
+        let mut ws = connect(f.port).await;
+        send(&mut ws, hello("window-peer", json!({"method":"pin","pin":f.host.pairing_info().pin}))).await;
+        let welcome = recv_kind(&mut ws, "welcome").await;
+        assert_eq!(welcome["features"]["display"], false);
+        assert_eq!(welcome["features"]["windowMoves"], true);
+
+        send(&mut ws, json!({"t":"windowDisplays","id":12})).await;
+        let reply = recv_kind(&mut ws, "windowDisplays").await;
+        assert_eq!(reply["id"], 12);
+        assert_eq!(reply["displays"][0]["id"], "external");
+
+        send(&mut ws, json!({"t":"moveWindow","id":13,"appId":"com.apple.Safari","displayId":"external"})).await;
+        let reply = recv_kind(&mut ws, "actionResult").await;
+        assert_eq!(reply["id"], 13);
+        assert_eq!(reply["ok"], true);
+        assert_eq!(f.delegate.calls.lock().unwrap().as_slice(), [("move com.apple.Safari to external".into(), 0)]);
+
+        f.host.set_paused(true);
+        send(&mut ws, json!({"t":"moveWindow","id":14,"appId":"com.apple.Safari","displayId":"external"})).await;
+        let reply = recv_kind(&mut ws, "actionResult").await;
+        assert_eq!(reply["id"], 14);
+        assert_eq!(reply["ok"], false);
+        assert_eq!(f.delegate.calls.lock().unwrap().len(), 1);
     });
 }
 

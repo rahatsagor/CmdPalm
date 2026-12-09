@@ -303,6 +303,14 @@ pub enum ClientMessage {
         id: String,
         op: AppOp,
     },
+    WindowDisplays {
+        id: u32,
+    },
+    MoveWindow {
+        id: u32,
+        app_id: String,
+        display_id: String,
+    },
     DeckSave {
         deck: Deck,
         #[serde(default)]
@@ -426,6 +434,7 @@ pub struct Features {
     pub display_requests: bool,
     pub display_original: bool,
     pub display_tap: bool,
+    pub window_moves: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
@@ -537,6 +546,12 @@ pub enum ServerMessage {
         apps: Vec<AppEntry>,
     },
     AppsChanged,
+    WindowDisplays {
+        id: u32,
+        displays: Vec<DisplayInfo>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     DisplayAccess {
         allowed: bool,
     },

@@ -75,7 +75,14 @@ final class HostController {
         let speech = SpeechService { session, update in
             reference.host?.voiceUpdate(session: session, update: update)
         }
-        bridge = HostBridge(apps: AppCatalog(), volume: volume, pasteboard: Pasteboard(), speech: speech, display: DisplayService(reference: reference)) { [weak self] event in
+        bridge = HostBridge(
+            apps: AppCatalog(),
+            volume: volume,
+            pasteboard: Pasteboard(),
+            speech: speech,
+            display: DisplayService(reference: reference),
+            windows: WindowManagement(reference: reference)
+        ) { [weak self] event in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.handle(event) }
             }

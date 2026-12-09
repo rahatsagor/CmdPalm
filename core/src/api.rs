@@ -1,6 +1,6 @@
 //! Types shared with Swift through UniFFI.
 
-use crate::protocol::{AppEntry, AppOp, VoiceState};
+use crate::protocol::{AppEntry, AppOp, DisplayInfo, VoiceState};
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct HostConfig {
@@ -153,6 +153,10 @@ pub trait HostDelegate: Send + Sync {
     /// PNG data for an app icon at `size` pixels.
     fn app_icon(&self, id: String, size: u32) -> Option<Vec<u8>>;
     fn app_action(&self, id: String, op: AppOp) -> bool;
+    fn supports_window_moves(&self) -> bool;
+    fn window_displays(&self) -> Vec<DisplayInfo>;
+    /// Returns a message if the window could not be moved.
+    fn move_window(&self, session: u64, app_id: String, display_id: String) -> Option<String>;
     fn open_url(&self, url: String) -> bool;
     fn native(&self, command: NativeCommand) -> bool;
     fn run_shortcut(&self, name: String) -> bool;

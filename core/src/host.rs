@@ -318,6 +318,7 @@ impl Shared {
             display_requests: true,
             display_original: true,
             display_tap: true,
+            window_moves: self.delegate.supports_window_moves(),
         }
     }
 
@@ -959,6 +960,10 @@ impl CoreHost {
 
     pub fn display_tapped(&self, session: u64, generation: u64, display_id: u32, x: f64, y: f64) {
         self.shared.displays.post_tap(&self.shared, session, generation, display_id, x, y);
+    }
+
+    pub fn can_move_window(&self, session: u64) -> bool {
+        !self.shared.should_stop(session) && (self.shared.permission)()
     }
 
     /// Lock, sleep, or native permission revocation ends viewing without

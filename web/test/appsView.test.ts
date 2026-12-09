@@ -97,3 +97,36 @@ describe('AppsView long press', () => {
     expect(toggles()).toHaveLength(0)
   })
 })
+
+it('moves the open app to the selected display and shows a failed move in the picker', async () => {
+  const view = await mountApps()
+  const socket = lastSocket()
+  socket.receive({ t: 'features', features: { ...welcome.features, windowMoves: true } })
+  socket.receive({ t: 'apps', apps: [{ ...closedApp, running: true }] })
+  await nextTick()
+  await view.get('button[aria-label="Notes, open"]').trigger('contextmenu')
+  const dialog = () => document.querySelector('[role="dialog"]')!
+  const choose = (label: string) => Array.from(dialog().querySelectorAll('button')).find((button) => button.textContent?.trim() === label)!
+  choose('Move window to display').click()
+  await nextTick()
+  const id = socket.sent.find((message) => message.t === 'windowDisplays')!.id
+  socket.receive({ t: 'windowDisplays', id, displays: [
+    { id: 'built-in', name: 'Built-in', main: true },
+    { id: 'tv', name: 'TV', main: false },
+  ] })
+  await nextTick()
+  choose('TV').click()
+  const first = socket.sent.find((message) => message.t === 'moveWindow')!
+  expect(first).toMatchObject({ appId: closedApp.id, displayId: 'tv' })
+  socket.receive({ t: 'actionResult', id: first.id, ok: false, message: 'Exit full screen first.' })
+  await nextTick()
+  await nextTick()
+  expect(dialog().textContent).toContain('Exit full screen first.')
+  choose('TV').click()
+  const second = socket.sent.filter((message) => message.t === 'moveWindow').at(-1)!
+  expect(second.id).not.toBe(first.id)
+  socket.receive({ t: 'actionResult', id: second.id, ok: true })
+  await nextTick()
+  await nextTick()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})

@@ -1203,6 +1203,15 @@ mod tests {
             fn app_action(&self, _: String, _: crate::protocol::AppOp) -> bool {
                 false
             }
+            fn supports_window_moves(&self) -> bool {
+                false
+            }
+            fn window_displays(&self) -> Vec<crate::protocol::DisplayInfo> {
+                Vec::new()
+            }
+            fn move_window(&self, _: u64, _: String, _: String) -> Option<String> {
+                Some("Moving windows is unavailable on this Mac.".into())
+            }
             fn open_url(&self, _: String) -> bool {
                 false
             }

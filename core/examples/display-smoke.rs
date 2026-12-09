@@ -158,6 +158,18 @@ impl HostDelegate for Delegate {
         false
     }
 
+    fn supports_window_moves(&self) -> bool {
+        false
+    }
+
+    fn window_displays(&self) -> Vec<DisplayInfo> {
+        Vec::new()
+    }
+
+    fn move_window(&self, _: u64, _: String, _: String) -> Option<String> {
+        Some("Moving windows is unavailable on this Mac.".into())
+    }
+
     fn open_url(&self, _url: String) -> bool {
         false
     }

@@ -180,6 +180,8 @@ export type ClientMessage =
   | { t: 'release' }
   | { t: 'apps' }
   | { t: 'appAction'; id: string; op: AppOp }
+  | { t: 'windowDisplays'; id: number }
+  | { t: 'moveWindow'; id: number; appId: string; displayId: string }
   | { t: 'deckSave'; deck: Deck; id?: number; revision?: number }
   | { t: 'volume'; value?: number; muted?: boolean }
   | { t: 'clipboardSet'; text: string }
@@ -218,6 +220,7 @@ export interface Features {
   displayRequests?: boolean
   displayOriginal?: boolean
   displayTap?: boolean
+  windowMoves?: boolean
 }
 
 export interface KeyCap {
@@ -276,6 +279,7 @@ export type ServerMessage =
   | { t: 'pong'; id: number }
   | { t: 'apps'; apps: AppEntry[] }
   | { t: 'appsChanged' }
+  | { t: 'windowDisplays'; id: number; displays: DisplayInfo[]; message?: string }
   | { t: 'displayAccess'; allowed: boolean }
   | { t: 'displayRequest'; id: number; state: string; message?: string }
   | { t: 'displays'; id: number; displays: DisplayInfo[]; message?: string; canRequest?: boolean }

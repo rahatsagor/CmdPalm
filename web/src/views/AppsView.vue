@@ -1,19 +1,74 @@
 <script setup lang="ts">
-import { EyeOff, LoaderCircle, Power, RefreshCw, Search, SquarePlus, SquareArrowOutUpRight } from '@lucide/vue'
+import { ChevronLeft, EyeOff, LoaderCircle, Monitor, Power, RefreshCw, Search, SquarePlus, SquareArrowOutUpRight } from '@lucide/vue'
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import Segmented from '@/components/Segmented.vue'
 import Sheet from '@/components/Sheet.vue'
 import { isOpen, loadApps, markQuitting } from '@/lib/apps'
-import { notify, send, state } from '@/lib/connection'
+import { moveWindow, notify, onMessage, send, state } from '@/lib/connection'
 import { addTileToCurrentPage, newTile } from '@/lib/deck'
 import { haptic } from '@/lib/haptics'
-import type { AppEntry, AppOp } from '@/lib/protocol'
+import type { AppEntry, AppOp, DisplayInfo } from '@/lib/protocol'
 import { settings } from '@/lib/settings'
 
 const filter = ref<'running' | 'all'>('running')
 const query = ref('')
 const menu = ref<AppEntry | null>(null)
+const destination = ref<{ id: number; displays?: DisplayInfo[]; message?: string; moving?: boolean } | null>(null)
+let requestId = 0
+let listTimer: ReturnType<typeof setTimeout> | undefined
+
+function closeDestinations() {
+  clearTimeout(listTimer)
+  destination.value = null
+}
+
+function closeMenu() {
+  closeDestinations()
+  menu.value = null
+}
+
+function openMenu(app: AppEntry) {
+  closeDestinations()
+  menu.value = app
+}
+
+function chooseDestination() {
+  closeDestinations()
+  const id = ++requestId
+  destination.value = { id }
+  if (!send({ t: 'windowDisplays', id })) {
+    destination.value.message = 'Not connected to the Mac.'
+    return
+  }
+  listTimer = setTimeout(() => {
+    if (destination.value?.id === id) destination.value.message = 'The Mac did not list its displays. Go back and try again.'
+  }, 5000)
+}
+
+const offDestinations = onMessage((message) => {
+  if (message.t !== 'windowDisplays' || destination.value?.id !== message.id) return
+  clearTimeout(listTimer)
+  destination.value.displays = message.displays
+  destination.value.message = message.message
+})
+
+async function sendWindowMove(display: DisplayInfo) {
+  const picker = destination.value
+  const app = menu.value
+  if (!picker || !app || picker.moving || state.paused || !state.features.permission) return
+  picker.moving = true
+  picker.message = undefined
+  const result = await moveWindow(app.id, display.id)
+  if (destination.value !== picker) return
+  if (result.ok) {
+    closeMenu()
+    notify(`Moved ${app.name} to ${display.name}.`)
+  } else {
+    picker.moving = false
+    picker.message = result.message || 'Couldn’t move the window.'
+  }
+}
 
 onMounted(() => loadApps(true))
 // Kept alive between tabs, so refresh (at most every few seconds) on return.
@@ -28,7 +83,7 @@ const apps = computed(() => {
 })
 
 function act(app: AppEntry, op: AppOp) {
-  menu.value = null
+  closeMenu()
   if (!send({ t: 'appAction', id: app.id, op })) {
     notify('Not connected to the Mac.', 'warning')
     return
@@ -38,7 +93,7 @@ function act(app: AppEntry, op: AppOp) {
 }
 
 async function addToDeck(app: AppEntry) {
-  menu.value = null
+  closeMenu()
   const page = await addTileToCurrentPage(newTile({ kind: 'app', id: app.id, op: 'toggle' }, app.name), settings.deckPage)
   if (page === null) return
   notify(page ? `Added ${app.name} to “${page}”.` : 'That deck page is full.', page ? 'info' : 'warning')
@@ -52,15 +107,16 @@ function onDown(app: AppEntry) {
   longTimer = setTimeout(() => {
     longFired = true
     haptic('medium')
-    menu.value = app
+    openMenu(app)
   }, 500)
 }
 function onUp() {
   clearTimeout(longTimer)
 }
 // A hold that outlives the tab would open the menu over another tab.
-onDeactivated(onUp)
-onBeforeUnmount(onUp)
+function leave() { onUp(); closeMenu() }
+onDeactivated(leave)
+onBeforeUnmount(() => { leave(); offDestinations() })
 function onClick(app: AppEntry, event: MouseEvent) {
   if (longFired && event.detail !== 0) return
   act(app, 'toggle')
@@ -102,7 +158,7 @@ function onClick(app: AppEntry, event: MouseEvent) {
           @pointercancel="onUp"
           @pointerleave="onUp"
           @click="onClick(app, $event)"
-          @contextmenu.prevent="menu = app"
+          @contextmenu.prevent="openMenu(app)"
         >
           <span class="relative">
             <AppIcon :id="app.id" :size="56" :class="app.hidden && 'opacity-50'" />
@@ -119,10 +175,31 @@ function onClick(app: AppEntry, event: MouseEvent) {
       <p v-else class="pt-6 text-center text-[12px] text-faint">Tap to show or hide · Touch and hold for more</p>
     </div>
 
-    <Sheet v-if="menu" :title="menu.name" @close="menu = null">
-      <div class="flex flex-col gap-1.5 pb-2">
+    <Sheet v-if="menu" :title="destination ? `Move ${menu.name} to…` : menu.name" @close="closeMenu">
+      <div v-if="destination" class="flex flex-col gap-1.5 pb-2">
+        <button type="button" class="menu-row" @click="closeDestinations"><ChevronLeft :size="18" /> App actions</button>
+        <p v-if="destination.message" class="px-1 py-2 text-[14px] text-muted" role="status">{{ destination.message }}</p>
+        <p v-else-if="!destination.displays" class="px-1 py-2 text-[14px] text-muted" role="status">Finding displays…</p>
+        <p v-else-if="destination.displays.length < 2" class="px-1 py-2 text-[14px] text-muted" role="status">Connect another display to move this window.</p>
+        <template v-if="destination.displays && destination.displays.length > 1">
+          <button
+            v-for="display in destination.displays"
+            :key="display.id"
+            type="button"
+            class="menu-row disabled:opacity-40"
+            :disabled="destination.moving || state.paused || !state.features.permission"
+            @click="sendWindowMove(display)"
+          >
+            <Monitor :size="18" class="shrink-0" />
+            <span class="truncate">{{ display.name }}{{ display.main ? ' · Main' : '' }}</span>
+          </button>
+          <p v-if="destination.moving" class="px-1 py-2 text-[14px] text-muted" role="status">Moving window…</p>
+        </template>
+      </div>
+      <div v-else class="flex flex-col gap-1.5 pb-2">
         <button type="button" class="menu-row" @click="act(menu, 'open')"><SquareArrowOutUpRight :size="18" /> {{ menu.running ? 'Bring to front' : 'Open' }}</button>
         <button v-if="menu.running" type="button" class="menu-row" @click="act(menu, 'hide')"><EyeOff :size="18" /> Hide</button>
+        <button v-if="menu.running && state.features.windowMoves" type="button" class="menu-row" @click="chooseDestination"><Monitor :size="18" /> Move window to display</button>
         <button type="button" class="menu-row" @click="addToDeck(menu)"><SquarePlus :size="18" /> Add to deck</button>
         <button v-if="menu.running" type="button" class="menu-row text-bad" @click="act(menu, 'quit')"><Power :size="18" /> Quit</button>
       </div>

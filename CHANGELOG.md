@@ -32,6 +32,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - New Home Screen shortcuts include the Mac’s name so you can tell your Macs apart.
 - Pin a live Display preview to keep it visible while you use other CmdPalm tabs.
 - Turn on **Tap display to click** in Display options to click directly on the live picture.
+- Touch and hold an open app in Apps to move its front window to another display.
 - The phone app loads faster on slow connections because the Mac sends its
   compressed files when the browser accepts them.
 - When a browser or proxy checks several cached versions of a phone app file,

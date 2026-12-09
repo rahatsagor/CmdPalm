@@ -196,6 +196,8 @@ can't read. Actions are the same objects deck buttons store, tagged by `kind`:
 | --- | --- | --- |
 | `apps` | | `apps` |
 | `appAction` | `id`, `op` | `appsChanged` once the app responds |
+| `windowDisplays` | `id` | `windowDisplays` with the request ID, available extended displays, and an optional error message. |
+| `moveWindow` | `id`, `appId`, `displayId` | With `features.windowMoves`, returns `actionResult` with the same ID. Uses Accessibility to move the app’s front standard window. |
 | `deckSave` | `deck`, optional `id` and `revision` | `deck` to every device after persistence succeeds. With `id`, also returns `deckSaved` with that ID, success and revision. A stale `revision` is rejected. Without `id`, failures use a `notice` with code `deck`. |
 | `volume` | `value?`, `muted?` | `volume` |
 | `clipboardSet` | `text`, up to 64 KiB | a `notice` with code `tooLong` if it is longer |

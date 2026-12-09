@@ -14,8 +14,13 @@ use crate::keycodes::{self as kc, KeyCode, mods};
 use crate::protocol::{Action, MouseButton, PressOp, ServerMessage, SystemAction};
 
 pub(crate) struct Job {
-    pub action: Action,
+    pub kind: JobKind,
     pub id: Option<u32>,
+}
+
+pub(crate) enum JobKind {
+    Action(Action),
+    MoveWindow { app_id: String, display_id: String, expires: Instant },
 }
 
 /// How long the pasted text stays on the clipboard before it is restored.
@@ -39,10 +44,21 @@ const MAX_RUNNING_COMMANDS: usize = 32;
 pub(crate) async fn worker(shared: Arc<Shared>, session: SessionId, mut jobs: mpsc::Receiver<Job>) {
     while let Some(job) = jobs.recv().await {
         let task_shared = shared.clone();
-        let action = job.action;
-        let result = tokio::task::spawn_blocking(move || execute(&task_shared, session, &action, 0))
-            .await
-            .unwrap_or_else(|_| Err("The action crashed.".into()));
+        let result = tokio::task::spawn_blocking(move || match job.kind {
+            JobKind::Action(action) => execute(&task_shared, session, &action, 0),
+            JobKind::MoveWindow { app_id, display_id, expires } => {
+                settle(&task_shared, session)?;
+                if Instant::now() >= expires {
+                    return Err("The Mac was busy. Choose the display again.".into());
+                }
+                if !(task_shared.permission)() {
+                    return Err("Allow Accessibility in CmdPalm settings on the Mac to move windows.".into());
+                }
+                task_shared.delegate.move_window(session, app_id, display_id).map_or(Ok(()), Err)
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err("The action crashed.".into()));
         if job.id.is_some() || result.is_err() {
             let (ok, message) = match result {
                 Ok(()) => (true, None),
