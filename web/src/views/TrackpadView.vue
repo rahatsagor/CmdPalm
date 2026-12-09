@@ -110,7 +110,7 @@ async function toggleTyping() {
     </p>
 
     <div v-if="typing">
-      <Composer ref="composer" />
+      <Composer ref="composer" :compact="settings.simpleTyping" />
       <button
         type="button"
         class="mt-2 flex h-9 w-full items-center justify-center gap-2 rounded-xl text-[13px] font-medium text-muted"

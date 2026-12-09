@@ -44,6 +44,7 @@ export interface Settings {
   keyRepeat: boolean
   textMode: TextMode
   liveTyping: boolean
+  simpleTyping: boolean
   /** Deck button size on this device, relative to a phone held upright. */
   deckButtonSize: number
   haptics: boolean
@@ -117,6 +118,7 @@ export function defaultSettings(): Settings {
     keyRepeat: true,
     textMode: 'unicode',
     liveTyping: true,
+    simpleTyping: false,
     deckButtonSize: 1,
     haptics: true,
     keyHaptics: true,

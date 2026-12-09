@@ -215,7 +215,7 @@ const customLayout = computed(() => {
         <TrackpadSurface v-if="!props.embedded" class="mb-2 min-h-24 flex-1">
           <ScrollRail v-if="settings.scrollStrip !== 'off'" />
         </TrackpadSurface>
-        <Composer :compact="props.embedded && props.compact" />
+        <Composer :compact="settings.simpleTyping || (props.embedded && props.compact)" />
       </div>
     </div>
 

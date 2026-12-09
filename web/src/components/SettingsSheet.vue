@@ -370,6 +370,11 @@ const times = (v: number) => `${v.toFixed(1)}×`
           <h3 class="section">Typing</h3>
           <section class="card">
             <Toggle
+              v-model="settings.simpleTyping"
+              label="Simple typing layout"
+              hint="Hide modifier and arrow keys while typing with the phone keyboard to give the trackpad more room."
+            />
+            <Toggle
               v-model="settings.liveTyping"
               label="Live typing"
               hint="Text appears on the Mac as you type, including autocorrect. Turn off to compose text before sending."
