@@ -294,7 +294,7 @@ function handle(message: ServerMessage) {
       state.status = 'connected'
       state.attempts = 0
       state.hostName = message.host.name
-      lastHost.set(message.host.name)
+      lastHost.set(message.host.name, message.host.homeScreenName)
       state.hostVersion = message.host.version
       state.features = message.features
       state.deck = message.deck

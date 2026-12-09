@@ -19,9 +19,12 @@ onMounted(async () => {
     connect({ method: 'pair', code })
   }
   try {
-    const info = (await (await fetch('/api/info', { cache: 'no-store' })).json()) as { name?: string }
+    const info = (await (await fetch('/api/info', { cache: 'no-store' })).json()) as {
+      name?: string
+      homeScreenName?: string | null
+    }
     macName.value = info.name ?? ''
-    if (macName.value) setHostTitle(macName.value)
+    if (macName.value && state.status !== 'connected') setHostTitle(macName.value, info.homeScreenName)
   } catch {
     // Offline: the form still works once the Mac is reachable.
   }

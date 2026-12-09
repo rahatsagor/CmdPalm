@@ -150,6 +150,30 @@ describe('reconnecting', () => {
   })
 })
 
+describe('Home Screen title', () => {
+  it('uses the short label after connection and while launching offline', async () => {
+    const { lastHost } = await import('../src/lib/device')
+    const name = "Rahat's MacBook Pro"
+    conn.connect()
+    last().open()
+    last().receive({ ...welcome, host: { ...welcome.host, name, homeScreenName: 'Rah…Book Pro' } })
+    expect(conn.state.hostName).toBe(name)
+    expect(document.title).toBe('Rah…Book Pro · CmdPalm')
+
+    document.title = 'CmdPalm'
+    lastHost.restoreTitle()
+    expect(document.title).toBe('Rah…Book Pro · CmdPalm')
+
+    conn.disconnect(true)
+    expect(document.title).toBe('CmdPalm')
+  })
+
+  it('puts the full Mac name first when an older host omits the label', () => {
+    connected()
+    expect(document.title).toBe('Mac · CmdPalm')
+  })
+})
+
 describe('pairing on a slow network', () => {
   it('tries the same code again, then explains what to do', () => {
     localStorage.clear()

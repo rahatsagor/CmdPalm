@@ -244,6 +244,7 @@ pub(crate) async fn run<S>(
             v: PROTOCOL_VERSION,
             host: HostInfo {
                 name: config.computer_name.clone(),
+                home_screen_name: config.home_screen_name(),
                 version: config.app_version.clone(),
                 os: "macOS".into(),
             },

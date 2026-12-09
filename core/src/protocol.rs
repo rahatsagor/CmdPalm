@@ -423,6 +423,8 @@ pub struct SettingsSource {
 #[serde(rename_all = "camelCase")]
 pub struct HostInfo {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home_screen_name: Option<String>,
     pub version: String,
     pub os: String,
 }

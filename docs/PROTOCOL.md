@@ -16,7 +16,7 @@ at the first byte of each connection to tell them apart.
 | --- | --- |
 | `/` and other paths | The phone app (static files). |
 | `/ws` | The WebSocket. The `Origin` header, when present, must match `Host` (see below for proxies). |
-| `/api/info` | `{"name", "version", "protocol", "secure"}`. No authentication. |
+| `/api/info` | `{"name", "homeScreenName", "version", "protocol", "secure"}`. `homeScreenName` is the short install label or null. No authentication. |
 | `/api/icon?id=<bundle id>&size=<px>&k=<session key>` | App icon as PNG, 64 to 512 px. Needs the `sessionKey` from `welcome`. |
 | `/cmdpalm.crt` | The Mac's certificate authority (DER), for installing on the phone. |
 
@@ -91,7 +91,7 @@ On success the Mac sends `welcome`:
 | Field | Meaning |
 | --- | --- |
 | `v` | Protocol version. |
-| `host` | `{name, version, os}`. |
+| `host` | `{name, homeScreenName?, version, os}`. `homeScreenName` is the short install label. |
 | `sessionKey` | Short-lived key for `/api/icon`. |
 | `token` | Present after a new pairing with `remember: true`. Store it and use it for `token` auth. |
 | `features` | `{voice, shell, secure, permission, display, displayRequests, displayOriginal}`: voice typing available, shell commands allowed, connection is TLS, Mac has Accessibility permission, screen mirroring enabled globally, native screen-access requests supported, lossless HD text supported. Display fields are absent on older hosts. They do not themselves grant this device screen access. |

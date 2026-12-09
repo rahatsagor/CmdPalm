@@ -1,5 +1,7 @@
 //! Types shared with Swift through UniFFI.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::protocol::{AppEntry, AppOp, DisplayInfo, VoiceState};
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -28,6 +30,27 @@ pub struct HostConfig {
     pub voice_available: bool,
     /// Screen mirroring is an explicit opt-in on the Mac.
     pub display_enabled: bool,
+}
+
+impl HostConfig {
+    pub(crate) fn home_screen_name(&self) -> Option<String> {
+        const HEAD_LIMIT: usize = 3;
+        const TAIL_LIMIT: usize = 8;
+
+        let name: String = self.computer_name.chars().filter(|c| !c.is_control()).collect();
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if name.graphemes(true).count() <= HEAD_LIMIT + 1 + TAIL_LIMIT {
+            return Some(name.into());
+        }
+
+        // Keep part of the preceding word when names share an ending such as "Pro".
+        let head: String = name.graphemes(true).take(HEAD_LIMIT).collect();
+        let start = name.grapheme_indices(true).rev().nth(TAIL_LIMIT - 1).map_or(0, |(index, _)| index);
+        Some(format!("{}…{}", head.trim_end(), name[start..].trim_start()))
+    }
 }
 
 /// Which address the pairing link and QR code use.

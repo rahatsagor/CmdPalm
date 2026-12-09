@@ -4,6 +4,7 @@ import { settings } from './settings'
 const ID_KEY = 'cmdpalm.deviceId'
 const TOKEN_KEY = 'cmdpalm.token'
 const HOST_KEY = 'cmdpalm.hostName'
+const HOST_LABEL_KEY = 'cmdpalm.hostHomeScreenName'
 
 function randomId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -62,17 +63,19 @@ export function isTablet(): boolean {
 }
 
 /** Supplies a name to browsers that take their shortcut title from the page. */
-export function setHostTitle(name: string) {
-  const label = name.trim()
-  document.title = label ? `CmdPalm · ${label}` : 'CmdPalm'
+export function setHostTitle(name: string, homeScreenName?: string | null) {
+  const label = homeScreenName?.trim() || name.trim()
+  document.title = label ? `${label} · CmdPalm` : 'CmdPalm'
 }
 
 /** The Mac's name from the last connection, for screens shown before the next. */
 export const lastHost = {
   get: (): string => safeGet(HOST_KEY) ?? '',
-  set: (name: string) => {
+  restoreTitle: () => setHostTitle(lastHost.get(), safeGet(HOST_LABEL_KEY)),
+  set: (name: string, homeScreenName?: string) => {
     safeSet(HOST_KEY, name || null)
-    setHostTitle(name)
+    safeSet(HOST_LABEL_KEY, homeScreenName || null)
+    setHostTitle(name, homeScreenName)
   },
 }
 

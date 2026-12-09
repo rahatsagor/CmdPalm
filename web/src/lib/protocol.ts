@@ -263,7 +263,7 @@ export type ServerMessage =
   | {
       t: 'welcome'
       v: number
-      host: { name: string; version: string; os: string }
+      host: { name: string; homeScreenName?: string; version: string; os: string }
       sessionKey: string
       token?: string
       features: Features

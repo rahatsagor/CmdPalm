@@ -2,7 +2,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import { installDisplayTracking } from './lib/display'
 import { onMessage } from './lib/connection'
-import { lastHost, setHostTitle } from './lib/device'
+import { lastHost } from './lib/device'
 import { installHardwareKeyboard } from './lib/hardware'
 import { checkHostVersion, installReloadOnStaleBuild } from './lib/reload'
 import { installSettingsSync } from './lib/settingsSync'
@@ -34,7 +34,7 @@ if (import.meta.env.PROD) {
   })
 }
 trackViewport()
-setHostTitle(lastHost.get())
+lastHost.restoreTitle()
 installDisplayTracking()
 // Before mounting: App connects on mount, and the welcome may carry saved settings.
 installSettingsSync()
