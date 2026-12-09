@@ -33,6 +33,7 @@ time = "0.3"
 socket2 = "0.6"
 libc = "0.2"
 str0m = { version = "0.25", default-features = false, features = ["aws-lc-rs"] }
+unicode-segmentation = "1.13"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = "0.3"

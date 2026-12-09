@@ -1213,7 +1213,7 @@ fn names_new_home_screen_installations_after_the_current_mac() {
         let (head, body) = first.split_once("\r\n\r\n").unwrap();
         let etag = head.lines().find_map(|line| line.strip_prefix("ETag: ")).unwrap();
         let manifest: serde_json::Value = serde_json::from_str(body).unwrap();
-        assert_eq!(manifest["name"], "CmdPalm · Test Mac");
+        assert_eq!(manifest["name"], "Test Mac · CmdPalm");
         assert_eq!(manifest["short_name"], "Test Mac");
         assert_eq!(manifest["id"], "/");
         assert_eq!(manifest["start_url"], "/");
@@ -1225,7 +1225,23 @@ fn names_new_home_screen_installations_after_the_current_mac() {
         let updated = get(etag.into()).await;
         assert!(updated.starts_with("HTTP/1.1 200"));
         let manifest: serde_json::Value = serde_json::from_str(updated.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(manifest["name"], "CmdPalm · Studio \"M2\"");
+        assert_eq!(manifest["name"], "Studio \"M2\" · CmdPalm");
+
+        for (name, label) in [
+            ("Rahat's MacBook Pro", "Rahat…Pro"),
+            ("Rahat's Mac mini", "Rahat…mini"),
+            ("Cafe\u{301} editing workstation", "Cafe\u{301}…tation"),
+        ] {
+            let mut config = f.config.clone();
+            config.computer_name = name.into();
+            f.host.update_config(config);
+            let response = get(String::new()).await;
+            let manifest: serde_json::Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(manifest["name"], format!("{label} · CmdPalm"));
+            assert_eq!(manifest["short_name"], label);
+            assert_eq!(manifest["id"], "/");
+            assert_eq!(manifest["start_url"], "/");
+        }
     });
 }
 

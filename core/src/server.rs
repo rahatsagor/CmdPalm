@@ -17,6 +17,7 @@ use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::api::HostEvent;
 use crate::deck::{Deck, DeckError};
@@ -783,11 +784,13 @@ async fn app_manifest(config: &crate::api::HostConfig, request: &Request) -> Res
     let Ok(mut manifest) = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&file) else {
         return Response::text(404, "Not found");
     };
-    let name: String = config.computer_name.trim().chars().filter(|c| !c.is_control()).collect();
+    let name: String = config.computer_name.chars().filter(|c| !c.is_control()).collect();
+    let name = name.trim();
     if !name.is_empty() {
-        manifest.insert("name".into(), format!("CmdPalm · {name}").into());
-        // Space-constrained launchers can show the Mac name by itself.
-        manifest.insert("short_name".into(), name.into());
+        let label = home_screen_label(name);
+        // Some launchers may use the full manifest name as the install label.
+        manifest.insert("name".into(), format!("{label} · CmdPalm").into());
+        manifest.insert("short_name".into(), label.into());
     }
     let body = serde_json::to_vec(&manifest).expect("a JSON object can be serialized");
     let etag = format!("\"{}\"", URL_SAFE_NO_PAD.encode(Sha256::digest(&body)));
@@ -797,6 +800,19 @@ async fn app_manifest(config: &crate::api::HostConfig, request: &Request) -> Res
         Response::new(200, content_type(&path), body)
     };
     response.header("ETag", etag).header("Cache-Control", "no-cache")
+}
+
+fn home_screen_label(name: &str) -> String {
+    const HEAD_LIMIT: usize = 5;
+    const TAIL_LIMIT: usize = 6;
+    if name.graphemes(true).count() <= HEAD_LIMIT + 1 + TAIL_LIMIT {
+        return name.into();
+    }
+    // Keep the ending, where names with a shared owner often differ.
+    let head: String = name.graphemes(true).take(HEAD_LIMIT).collect();
+    let tail = name.split_whitespace().next_back().unwrap_or(name);
+    let start = tail.grapheme_indices(true).rev().nth(TAIL_LIMIT - 1).map_or(0, |(index, _)| index);
+    format!("{}…{}", head.trim_end(), &tail[start..])
 }
 
 async fn icon(shared: &Arc<Shared>, request: &Request) -> Response {
