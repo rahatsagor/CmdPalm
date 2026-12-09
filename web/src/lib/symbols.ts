@@ -2,7 +2,7 @@ import type { Component } from 'vue'
 import {
   Aperture, AppWindow, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, AtSign, Battery,
   Bell, Bluetooth, BookOpen, Bookmark, Bot, Calendar, Camera, ChevronLeft, ChevronRight, CirclePlay, Clipboard,
-  Cloud, Code, Coffee, Command, Copy, Download, EyeOff, FastForward, File, Film, Flame, Folder,
+  Cloud, Code, Coffee, Command, Copy, Download, EyeOff, FastForward, File, FileText, Film, Flame, Folder,
   Gamepad2, Globe, Grid2x2, Hash, Headphones, Heart, House, Image, Keyboard, Laptop, LayoutGrid,
   Lightbulb, LightbulbOff, Link, ListOrdered, Lock, Mail, Maximize, MessageCircle, Mic, Minimize,
   Monitor, MonitorOff, Moon, Mouse, MousePointerClick, Music, OctagonX, Phone, Plus, Power, Redo,
@@ -29,7 +29,7 @@ export const SYMBOLS: Record<string, Component> = {
   link: Link, workflow: Workflow, 'mouse-pointer-click': MousePointerClick,
   'list-ordered': ListOrdered, timer: Timer, 'square-terminal': SquareTerminal, zap: Zap,
   star: Star, heart: Heart, house: House, mail: Mail, 'message-circle': MessageCircle,
-  calendar: Calendar, folder: Folder, file: File, terminal: Terminal, code: Code, globe: Globe,
+  calendar: Calendar, folder: Folder, file: File, 'file-text': FileText, terminal: Terminal, code: Code, globe: Globe,
   bookmark: Bookmark, 'book-open': BookOpen, bell: Bell, mic: Mic, video: Video, phone: Phone, coffee: Coffee,
   'gamepad-2': Gamepad2, headphones: Headphones, image: Image, film: Film, cloud: Cloud,
   download: Download, upload: Upload, 'refresh-cw': RefreshCw, settings: Settings,

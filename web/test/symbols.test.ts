@@ -1,4 +1,4 @@
-import { Zap, Star } from '@lucide/vue'
+import { FileText, Star, Zap } from '@lucide/vue'
 import { describe, expect, it } from 'vitest'
 import { actionSymbol, describe as describeAction } from '@/lib/actions'
 import { LabelMap } from '@/lib/keys'
@@ -11,6 +11,7 @@ describe('symbol', () => {
   })
   it('resolves real names and falls back for unknown or missing ones', () => {
     expect(symbol('star')).toBe(Star)
+    expect(symbol('file-text')).toBe(FileText)
     expect(symbol('nope')).toBe(Zap)
     expect(symbol(undefined)).toBe(Zap)
   })
