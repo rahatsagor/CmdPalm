@@ -1096,6 +1096,46 @@ fn serves_the_web_client_and_guards_icons() {
 }
 
 #[test]
+fn names_new_home_screen_installations_after_the_current_mac() {
+    let f = fixture();
+    std::fs::write(
+        std::path::Path::new(&f.config.web_root).join("manifest.webmanifest"),
+        r#"{"id":"/","name":"CmdPalm","short_name":"CmdPalm","start_url":"/","display":"standalone"}"#,
+    )
+    .unwrap();
+    f.rt.block_on(async {
+        let port = f.port;
+        let get = |etag: String| async move {
+            let mut tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let request = format!(
+                "GET /manifest.webmanifest HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nIf-None-Match: {etag}\r\n\r\n"
+            );
+            tcp.write_all(request.as_bytes()).await.unwrap();
+            let mut output = String::new();
+            tcp.read_to_string(&mut output).await.unwrap();
+            output
+        };
+        let first = get("\"old\"".into()).await;
+        let (head, body) = first.split_once("\r\n\r\n").unwrap();
+        let etag = head.lines().find_map(|line| line.strip_prefix("ETag: ")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(manifest["name"], "CmdPalm · Test Mac");
+        assert_eq!(manifest["short_name"], "Test Mac");
+        assert_eq!(manifest["id"], "/");
+        assert_eq!(manifest["start_url"], "/");
+        assert!(get(etag.into()).await.starts_with("HTTP/1.1 304"));
+
+        let mut config = f.config.clone();
+        config.computer_name = "Studio \"M2\"".into();
+        f.host.update_config(config);
+        let updated = get(etag.into()).await;
+        assert!(updated.starts_with("HTTP/1.1 200"));
+        let manifest: serde_json::Value = serde_json::from_str(updated.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(manifest["name"], "CmdPalm · Studio \"M2\"");
+    });
+}
+
+#[test]
 fn serves_gzip_web_assets_only_when_accepted() {
     let f = fixture();
     f.rt.block_on(async {

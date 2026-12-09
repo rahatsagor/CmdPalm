@@ -61,10 +61,19 @@ export function isTablet(): boolean {
   return model === 'iPad' || model === 'Android tablet' || Math.min(screen.width, screen.height) >= 700
 }
 
+/** Supplies a name to browsers that take their shortcut title from the page. */
+export function setHostTitle(name: string) {
+  const label = name.trim()
+  document.title = label ? `CmdPalm · ${label}` : 'CmdPalm'
+}
+
 /** The Mac's name from the last connection, for screens shown before the next. */
 export const lastHost = {
   get: (): string => safeGet(HOST_KEY) ?? '',
-  set: (name: string) => safeSet(HOST_KEY, name || null),
+  set: (name: string) => {
+    safeSet(HOST_KEY, name || null)
+    setHostTitle(name)
+  },
 }
 
 export const token = {

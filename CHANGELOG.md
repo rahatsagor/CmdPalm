@@ -29,6 +29,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Dictate directly from the Trackpad with the microphone button on an encrypted connection.
 - Turn on **Simple typing layout** in Keyboard settings to make more room for the trackpad while using the phone keyboard.
+- New Home Screen shortcuts include the Mac’s name so you can tell your Macs apart.
 - The phone app loads faster on slow connections because the Mac sends its
   compressed files when the browser accepts them.
 - When a browser or proxy checks several cached versions of a phone app file,

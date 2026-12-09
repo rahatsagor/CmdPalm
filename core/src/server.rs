@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -759,6 +761,7 @@ async fn route(shared: &Arc<Shared>, request: &Request, secure: bool) -> Respons
             Response::new(200, "application/json", body.to_string().into_bytes()).header("Cache-Control", "no-store")
         }
         "/api/icon" => icon(shared, request).await,
+        "/manifest.webmanifest" => app_manifest(&shared.config(), request).await,
         "/cmdpalm.crt" => {
             let der = shared.tls.read().unwrap_or_else(|p| p.into_inner()).as_ref().map(|id| id.ca_der.clone());
             match der {
@@ -770,6 +773,30 @@ async fn route(shared: &Arc<Shared>, request: &Request, secure: bool) -> Respons
         }
         _ => static_file(&shared.config().web_root, request).await,
     }
+}
+
+async fn app_manifest(config: &crate::api::HostConfig, request: &Request) -> Response {
+    let path = Path::new(&config.web_root).join("manifest.webmanifest");
+    let Ok(file) = tokio::fs::read(&path).await else {
+        return Response::text(404, "Not found");
+    };
+    let Ok(mut manifest) = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&file) else {
+        return Response::text(404, "Not found");
+    };
+    let name: String = config.computer_name.trim().chars().filter(|c| !c.is_control()).collect();
+    if !name.is_empty() {
+        manifest.insert("name".into(), format!("CmdPalm · {name}").into());
+        // Space-constrained launchers can show the Mac name by itself.
+        manifest.insert("short_name".into(), name.into());
+    }
+    let body = serde_json::to_vec(&manifest).expect("a JSON object can be serialized");
+    let etag = format!("\"{}\"", URL_SAFE_NO_PAD.encode(Sha256::digest(&body)));
+    let response = if etag_matches(request.header_values("if-none-match"), &etag) {
+        Response::new(304, content_type(&path), Vec::new())
+    } else {
+        Response::new(200, content_type(&path), body)
+    };
+    response.header("ETag", etag).header("Cache-Control", "no-cache")
 }
 
 async fn icon(shared: &Arc<Shared>, request: &Request) -> Response {

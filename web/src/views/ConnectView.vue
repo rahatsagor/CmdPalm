@@ -2,7 +2,7 @@
 import { LaptopMinimal, LoaderCircle, ShieldCheck } from '@lucide/vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { connect, disconnect, state } from '@/lib/connection'
-import { deviceModel, token } from '@/lib/device'
+import { deviceModel, setHostTitle, token } from '@/lib/device'
 import { takePairingCode } from '@/lib/pairing'
 import { settings } from '@/lib/settings'
 import Toggle from '@/components/Toggle.vue'
@@ -21,6 +21,7 @@ onMounted(async () => {
   try {
     const info = (await (await fetch('/api/info', { cache: 'no-store' })).json()) as { name?: string }
     macName.value = info.name ?? ''
+    if (macName.value) setHostTitle(macName.value)
   } catch {
     // Offline: the form still works once the Mac is reachable.
   }
