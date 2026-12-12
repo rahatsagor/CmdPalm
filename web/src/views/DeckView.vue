@@ -30,9 +30,11 @@ const editedPage = computed(() => (pageEdit.value ? pageById(pageEdit.value) : u
 const scroller = ref<HTMLElement>()
 const choosingStarter = ref(false)
 const visible = ref(false)
+const foreground = ref(document.visibilityState !== 'hidden')
 const activeApp = ref<string | null>(null)
 const followEnabled = computed(() => settings.deckFollowApp && state.features.activeApp)
-const trackingApp = computed(() => !!followEnabled.value && visible.value && !settings.deckPinned && state.status === 'connected')
+const trackingApp = computed(() => !!followEnabled.value && visible.value && foreground.value
+  && !settings.deckPinned && !state.paused && state.status === 'connected')
 const matchedPage = computed(() => trackingApp.value && activeApp.value ? pageForApp(pages.value, activeApp.value)?.id : undefined)
 const pendingPage = ref<string>()
 const scrolling = ref(false)
@@ -280,10 +282,15 @@ function endPress(save = true) {
 
 // A remote save replaces the draft being dragged. End that drag without
 // saving its earlier positions back over the newer deck.
-watch(deck, () => { if (press.value?.reordered) endPress(false) })
+watch(deck, () => {
+  if (press.value?.reordered) endPress(false)
+  if (pageEdit.value && !editedPage.value) pageEdit.value = null
+})
 
+function visibilityChanged() { foreground.value = document.visibilityState !== 'hidden' }
 onMounted(() => {
   visible.value = true
+  document.addEventListener('visibilitychange', visibilityChanged)
   document.addEventListener('pointerup', onStrayUp)
   document.addEventListener('pointercancel', onStrayUp)
 })
@@ -299,6 +306,7 @@ onBeforeUnmount(() => {
   visible.value = false
   clearInteraction()
   offActiveApp()
+  document.removeEventListener('visibilitychange', visibilityChanged)
   document.removeEventListener('pointerup', onStrayUp)
   document.removeEventListener('pointercancel', onStrayUp)
 })

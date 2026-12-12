@@ -114,6 +114,57 @@ describe('DeckView', () => {
     view.unmount()
   })
 
+  it('subscribes to the front app only while Deck is visible and control is available', async () => {
+    const { socket, settings, view } = await deckView('essentials')
+    const subscriptions = () => socket.sent.filter(m => m.t === 'followActiveApp').map(m => m.enabled)
+    const visibility = (value: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    try {
+      socket.receive({ t: 'features', features: { ...welcome.features, activeApp: true } })
+      socket.receive({ t: 'deck', deck: { ...deck, pages: [deck.pages[0], { ...deck.pages[1], appId: 'com.apple.Safari' }] } })
+      settings.deckFollowApp = true
+      visibility('hidden')
+      expect(subscriptions()).toEqual([true, false])
+      socket.receive({ t: 'activeApp', appId: 'com.apple.Safari' })
+      await nextTick()
+      expect(settings.deckPage).toBe('essentials')
+      socket.receive({ t: 'paused', paused: true })
+      visibility('visible')
+      expect(subscriptions()).toEqual([true, false])
+      socket.receive({ t: 'paused', paused: false })
+      expect(subscriptions()).toEqual([true, false, true])
+      socket.receive({ t: 'activeApp', appId: 'com.apple.Safari' })
+      await nextTick()
+      expect(settings.deckPage).toBe('apps')
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState')
+      view.unmount()
+    }
+  })
+
+  it('resumes following after another device removes the page being edited', async () => {
+    const { socket, settings, view } = await deckView('essentials')
+    socket.receive({ t: 'features', features: { ...welcome.features, activeApp: true } })
+    settings.deckFollowApp = true
+    await view.findAll('button').find(button => button.text() === 'Edit')!.trigger('click')
+    await view.get('[data-group-id="essentials"]').trigger('click')
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    socket.receive({ t: 'deck', deck: { ...deck, pages: [
+      deck.pages[1],
+      { id: 'browser', name: 'Browser', columns: 3, appId: 'com.apple.Safari', tiles: [] },
+    ] } })
+    await flushPromises()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    socket.receive({ t: 'activeApp', appId: 'com.apple.Safari' })
+    await nextTick()
+    expect(settings.deckPage).toBe('apps')
+    await view.findAll('button').find(button => button.text() === 'Done')!.trigger('click')
+    expect(settings.deckPage).toBe('browser')
+    view.unmount()
+  })
+
   it.each([
     ['com.apple.iWork.Keynote', 'com.apple.Keynote'],
     ['com.apple.Keynote', 'com.apple.iWork.Keynote'],

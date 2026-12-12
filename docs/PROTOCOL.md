@@ -215,6 +215,7 @@ can't read. Actions are the same objects deck buttons store, tagged by `kind`:
 | --- | --- | --- |
 | `apps` | `apps: [{id, name, running, active, hidden}]` | Answer to `apps`. |
 | `appsChanged` | | Apps launched, quit, hid or changed focus. Request `apps` again if the list is visible. |
+| `activeApp` | `appId: string or null` | Current front app's bundle ID on subscription, then each change until unsubscribed. |
 | `deck` | `deck`, `revision` | The deck changed. Revisions are present on updated hosts. |
 | `deckSaved` | `id`, `ok`, `revision`, `message?` | Answer to a `deckSave` with a valid ID, after persistence succeeds or the save is refused, including an unreadable deck body. Keep the edit’s draft until this reply. |
 | `layout` | `layout` | The Mac's input source changed. |
@@ -302,6 +303,10 @@ larger save or import, but still loads a larger deck saved earlier so it can
 be exported or trimmed.
 
 Page IDs must be unique, and button IDs must be unique within their page.
+A page can include an `appId` (Mac bundle ID) for Follow active app. The
+phone follows the first page with that link, preferring an exact match for
+Keynote over a link to the other Keynote version. It subscribes only while
+Deck is visible, unpinned and control is not paused.
 
 ## Screen mirroring
 
@@ -426,7 +431,7 @@ storage stays the source of truth; the Mac stores the object as it is.
   are preserved. The resulting setup is saved as this device's own with a new
   `updatedAt`. Selections exceeding keyboard or backup-size limits are rejected
   before any changes are applied.
-- Deck pages and buttons are shared by the Mac, rather than stored in each
-  device's settings. Only the device's Deck button size needs copying.
+- Deck pages, app links and buttons are shared by the Mac. Deck button size
+  and Follow active app can be copied; the selected page and pin stay local.
 
 These messages are allowed while input is paused.
