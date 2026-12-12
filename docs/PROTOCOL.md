@@ -114,6 +114,7 @@ unsupported. None of them grants the device access to the screen.
 | `displayTap` | A viewer can send clicks on the live picture. Requires Accessibility. |
 | `windowMoves` | Apps can list destinations and move windows. Moving requires Accessibility, not screen mirroring. |
 | `activeApp` | Deck can subscribe to the front app's bundle ID. |
+| `findPointer` | The `findPointer` system action briefly highlights the existing pointer on the Mac. No movement, click, screen access or pointer coordinates are involved in the request or reply. |
 
 If the connection is refused, the Mac sends `denied` and closes the connection:
 

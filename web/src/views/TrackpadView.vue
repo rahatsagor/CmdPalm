@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { Keyboard, KeyboardOff, Mic, Square } from '@lucide/vue'
+import { Keyboard, KeyboardOff, Locate, Mic, Square } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import ClickBar from '@/components/ClickBar.vue'
 import Composer from '@/components/Composer.vue'
 import ModifierStrip from '@/components/ModifierStrip.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
-import { state } from '@/lib/connection'
+import { send, state } from '@/lib/connection'
 import { haptic } from '@/lib/haptics'
 import { onPageHidden } from '@/lib/heldPointers'
 import { modifiers, typeText } from '@/lib/input'
@@ -20,10 +20,15 @@ const touched = ref(false)
 const micUsed = ref(false)
 const micAvailable = computed(() => location.protocol === 'https:' && state.features.voice && voiceSupported())
 const micOn = computed(() => micUsed.value && (voice.starting || voice.active))
-const showClickRow = computed(() => !typing.value && (settings.clickButtons || micAvailable.value))
+const showClickRow = computed(() => !typing.value && (settings.clickButtons || micAvailable.value || state.features.findPointer))
 
 // In landscape the click and dictation controls sit right of the trackpad.
 const atEdge = computed(() => !layout.compact || settings.scrollStripSide !== 'right' || !showClickRow.value)
+
+function findPointer() {
+  if (!state.features.findPointer || state.paused) return
+  if (send({ t: 'action', action: { kind: 'system', name: 'findPointer' } })) haptic('light')
+}
 
 function toggleDictation() {
   if (micOn.value) {
@@ -91,6 +96,19 @@ async function toggleTyping() {
 
       <div v-if="showClickRow" class="flex min-w-0 shrink-0 gap-1.5" :class="layout.compact && 'flex-col'">
         <ClickBar v-if="settings.clickButtons" class="min-h-0 flex-1" :vertical="layout.compact" />
+        <button
+          v-if="state.features.findPointer"
+          type="button"
+          class="flex h-14 min-w-14 shrink-0 items-center justify-center gap-2 rounded-2xl border border-line bg-pad text-muted active:bg-key-down active:text-accent disabled:opacity-40"
+          :class="!settings.clickButtons && !layout.compact && 'flex-1'"
+          aria-label="Find My Pointer"
+          title="Highlight the pointer on the Mac without moving it"
+          :disabled="state.status !== 'connected' || state.paused"
+          @click="findPointer"
+        >
+          <Locate :size="20" />
+          <span v-if="!settings.clickButtons && !layout.compact" class="text-[13px] font-medium">Find My Pointer</span>
+        </button>
         <button
           v-if="micAvailable"
           type="button"

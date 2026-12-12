@@ -38,12 +38,13 @@ function patch(values: Record<string, unknown>) {
 function groups<K extends string>(meta: Record<K, { label: string; group: string; symbol: string }>) {
   const out = new Map<string, { value: K; label: string; symbol: string }[]>()
   for (const [value, m] of Object.entries(meta) as [K, { label: string; group: string; symbol: string }][]) {
+    if (value === 'findPointer' && !state.features.findPointer) continue
     if (!out.has(m.group)) out.set(m.group, [])
     out.get(m.group)!.push({ value, label: m.label, symbol: m.symbol })
   }
   return out
 }
-const systemGroups = groups(SYSTEM)
+const systemGroups = computed(() => groups(SYSTEM))
 const mediaGroups = groups(MEDIA)
 
 const pickingApp = ref(false)

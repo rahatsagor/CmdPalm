@@ -27,6 +27,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Phone client
 
+- Tap **Find My Pointer** on Trackpad to highlight the cursor on the Mac without moving it. It also works as a Deck button or gesture.
 - Dictate directly from the Trackpad with the microphone button on an encrypted connection.
 - Stop dictation even while the microphone is opening. The typing panel clears its listening preview on Stop and still accepts the final words.
 - Late clipboard and dictation results no longer type into another window after you leave the typing panel, pause control or disconnect.

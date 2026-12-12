@@ -334,6 +334,7 @@ impl Shared {
             display_tap: true,
             window_moves: self.delegate.supports_window_moves(),
             active_app: true,
+            find_pointer: true,
         }
     }
 

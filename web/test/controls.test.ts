@@ -35,6 +35,28 @@ const readerClick = (el: Element) => el.dispatchEvent(new MouseEvent('click', { 
 const enter = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
 
 describe('controls used without touch', () => {
+  it('finds the pointer without a display stream or click buttons, only on a connected, unpaused Mac that supports it', async () => {
+    const socket = connect()
+    const { default: TrackpadView } = await import('../src/views/TrackpadView.vue')
+    const { settings } = await import('../src/lib/settings')
+    settings.clickButtons = false
+    const view = mount(TrackpadView)
+    const locator = '[aria-label="Find My Pointer"]'
+    expect(view.find(locator).exists()).toBe(false)
+    socket.receive({ t: 'features', features: { ...welcome.features, findPointer: true } })
+    await view.vm.$nextTick()
+    const button = view.get(locator)
+    readerClick(button.element)
+    socket.receive({ t: 'paused', paused: true })
+    await view.vm.$nextTick()
+    expect(button.attributes('disabled')).toBeDefined()
+    readerClick(button.element)
+    socket.drop()
+    await view.vm.$nextTick()
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(socket.sent.filter(m => m.t !== 'hello')).toEqual([{ t: 'action', action: { kind: 'system', name: 'findPointer' } }])
+  })
+
   it('keeps shared mouse and seeking keys held until the last finger lifts', async () => {
     const socket = connect()
     const input = await import('../src/lib/input')

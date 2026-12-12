@@ -108,6 +108,7 @@ pub enum SystemAction {
     ShowDesktop,
     Launchpad,
     Spotlight,
+    FindPointer,
     /// Look up the word under the pointer, like a force click.
     LookUp,
     SpaceLeft,
@@ -442,6 +443,7 @@ pub struct Features {
     pub display_tap: bool,
     pub window_moves: bool,
     pub active_app: bool,
+    pub find_pointer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]

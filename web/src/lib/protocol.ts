@@ -67,6 +67,7 @@ export const SYSTEM_ACTIONS = [
   'showDesktop',
   'launchpad',
   'spotlight',
+  'findPointer',
   'lookUp',
   'spaceLeft',
   'spaceRight',
@@ -224,6 +225,7 @@ export interface Features {
   displayTap?: boolean
   windowMoves?: boolean
   activeApp?: boolean
+  findPointer?: boolean
 }
 
 export interface KeyCap {

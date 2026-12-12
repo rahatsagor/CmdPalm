@@ -170,6 +170,7 @@ pub enum NativeCommand {
     LockScreen,
     SleepDisplay,
     Sleep,
+    FindPointer,
 }
 
 /// Implemented in Swift. Called from background threads; implementations

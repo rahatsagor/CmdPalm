@@ -109,7 +109,8 @@ impl HostDelegate for MockDelegate {
         self.call(format!("url {url}"));
         true
     }
-    fn native(&self, _command: NativeCommand) -> bool {
+    fn native(&self, command: NativeCommand) -> bool {
+        self.call(format!("native {command:?}"));
         true
     }
     fn run_shortcut(&self, name: String) -> bool {
@@ -1170,6 +1171,33 @@ fn active_app_is_sent_only_to_devices_that_follow_it() {
         send(&mut following, json!({"t":"followActiveApp","enabled":true})).await;
         assert_eq!(recv_kind(&mut following, "activeApp").await["appId"], Value::Null);
     });
+}
+
+#[test]
+fn finding_the_pointer_needs_no_viewing_lease_and_never_posts_input() {
+    let f = fixture();
+    f.host.set_pin_shown(true);
+    f.rt.block_on(async {
+        let mut ws = connect(f.port).await;
+        send(&mut ws, hello("pointer-peer", json!({"method":"pin","pin":f.host.pairing_info().pin}))).await;
+        let welcome = recv_kind(&mut ws, "welcome").await;
+        assert_eq!(welcome["features"]["display"], false);
+        assert_eq!(welcome["features"]["findPointer"], true);
+
+        let action = json!({"kind":"system","name":"findPointer"});
+        send(&mut ws, json!({"t":"action","id":1,"action":action})).await;
+        let reply = recv_kind(&mut ws, "actionResult").await;
+        assert_eq!(reply["id"], 1);
+        assert_eq!(reply["ok"], true);
+        f.host.set_paused(true);
+        send(&mut ws, json!({"t":"action","id":2,"action":action})).await;
+        let reply = recv_kind(&mut ws, "actionResult").await;
+        assert_eq!(reply["id"], 2);
+        assert_eq!(reply["ok"], false);
+    });
+    assert_eq!(f.delegate.calls.lock().unwrap().as_slice(), [("native FindPointer".into(), 0)]);
+    assert!(f.recorder.take().is_empty());
+    assert!(f.delegate.display_commands.lock().unwrap().is_empty());
 }
 
 #[test]

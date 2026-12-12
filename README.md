@@ -123,6 +123,10 @@ scroll strip that keeps going while you hold it, smooth pinch zoom and
 two-finger rotation like a Mac trackpad, and three- and four-finger gestures
 you can assign. The pointer glides smoothly even on busy Wi-Fi.
 
+Tap the crosshair on **Trackpad** to **Find My Pointer**. A ring briefly
+follows the pointer on the Mac without moving or clicking it, even when
+screen mirroring is off. You can also assign it to a gesture or Deck button.
+
 </td>
 <td width="50%" valign="top">
 

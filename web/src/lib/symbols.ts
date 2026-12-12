@@ -4,7 +4,7 @@ import {
   Bell, Bluetooth, BookOpen, Bookmark, Bot, Calendar, Camera, ChevronLeft, ChevronRight, CirclePlay, Clipboard,
   Cloud, Code, Coffee, Command, Copy, Download, EyeOff, FastForward, File, FileText, Film, Flame, Folder,
   Gamepad2, Globe, Grid2x2, Hash, Headphones, Heart, House, Image, Keyboard, Laptop, LayoutGrid,
-  Lightbulb, LightbulbOff, Link, ListOrdered, Lock, Mail, Maximize, MessageCircle, Mic, Minimize,
+  Lightbulb, LightbulbOff, Link, ListOrdered, Locate, Lock, Mail, Maximize, MessageCircle, Mic, Minimize,
   Monitor, MonitorOff, Moon, Mouse, MousePointerClick, Music, OctagonX, Phone, Plus, Power, Redo,
   RefreshCw, Repeat, Rewind, Rocket, RotateCw, Scan, ScanSearch, Scissors, Search, Settings,
   SkipBack, SkipForward, SlidersHorizontal, Smile, Sparkles, SquareTerminal, Star, Sun, SunDim,
@@ -16,7 +16,7 @@ import {
 export const SYMBOLS: Record<string, Component> = {
   'layout-grid': LayoutGrid, 'app-window': AppWindow, monitor: Monitor, 'grid-2x2': Grid2x2,
   'arrow-left-to-line': ArrowLeftToLine, 'arrow-right-to-line': ArrowRightToLine, repeat: Repeat,
-  maximize: Maximize, minimize: Minimize, x: X, 'eye-off': EyeOff, power: Power, search: Search,
+  maximize: Maximize, minimize: Minimize, x: X, 'eye-off': EyeOff, power: Power, search: Search, locate: Locate,
   smile: Smile, camera: Camera, scan: Scan, aperture: Aperture, 'octagon-x': OctagonX, lock: Lock,
   'monitor-off': MonitorOff, moon: Moon, undo: Undo, redo: Redo, copy: Copy, scissors: Scissors,
   clipboard: Clipboard, 'text-select': TextSelect, plus: Plus, 'chevron-right': ChevronRight,

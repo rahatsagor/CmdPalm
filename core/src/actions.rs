@@ -89,6 +89,7 @@ fn system_plan(name: SystemAction) -> Plan {
     match name {
         S::MissionControl => Plan::Native(NativeCommand::MissionControl),
         S::Launchpad => Plan::Native(NativeCommand::Launchpad),
+        S::FindPointer => Plan::Native(NativeCommand::FindPointer),
         S::LockScreen => Plan::Native(NativeCommand::LockScreen),
         S::SleepDisplay => Plan::Native(NativeCommand::SleepDisplay),
         S::Sleep => Plan::Native(NativeCommand::Sleep),

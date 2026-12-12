@@ -2,6 +2,21 @@ import AppKit
 import Testing
 @testable import CmdPalm
 
+@Suite @MainActor struct PointerLocatorTests {
+    @Test func locatesThePointerAcrossScreensWithoutTakingFocusOrClicks() {
+        let locator = PointerLocator()
+        let panel = locator.panel
+        #expect(panel.ignoresMouseEvents)
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))
+        #expect(!panel.isOpaque && panel.backgroundColor == .clear)
+        for point in [NSPoint(x: -785, y: 120), NSPoint(x: 150, y: -295), NSPoint(x: 0, y: 0)] {
+            locator.center(on: point)
+            #expect(NSPoint(x: panel.frame.midX, y: panel.frame.midY) == point)
+        }
+    }
+}
+
 @Suite struct WindowManagementTests {
     @Test func positionsWindowsInTheUsableAreaOfAnExtendedDisplay() {
         let area = CGRect(x: -1280, y: 24, width: 1280, height: 980)

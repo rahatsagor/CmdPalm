@@ -9,6 +9,15 @@ enum SystemActions {
         case .launchpad:
             // macOS 26 replaced Launchpad with the Apps app.
             return openApp(at: "/System/Applications/Apps.app") || openApp(at: "/System/Applications/Launchpad.app")
+        case .findPointer:
+            guard !Thread.isMainThread else { return false }
+            let completion = AppActionCompletion()
+            DispatchQueue.main.async {
+                guard completion.isPending else { return }
+                PointerLocator.shared.show()
+                completion.finish(true)
+            }
+            return completion.wait(timeout: 1)
         case .lockScreen:
             return lockScreen()
         case .sleepDisplay:
