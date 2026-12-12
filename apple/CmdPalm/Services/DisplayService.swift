@@ -724,7 +724,8 @@ final class DisplayCapture: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     func requestKeyframe() {
         guard !settings.original else { return }
         flags.withLock { $0.keyframe = true }
-        queue.async {
+        queue.async { [weak self] in
+            guard let self, self.gate.contains(self.generation), !self.flags.withLock({ $0.stopped }) else { return }
             self.cancelRefinement()
             guard !self.keyframeWorkQueued else { return }
             self.keyframeWorkQueued = true
