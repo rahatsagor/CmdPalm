@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { KeepAlive, defineComponent, h, nextTick, ref } from 'vue'
 import { FakeSocket, lastSocket, welcome } from './fakeSocket'
 
 let conn: typeof import('../src/lib/connection')
@@ -124,7 +124,7 @@ describe('Composer live typing', () => {
 
   const edits = (socket: FakeSocket) => socket.sent.filter((m) => m.t === 'edit')
 
-  it('does not count text the Mac never got as typed', async () => {
+  it('keeps the unsent suffix for review after reconnecting without replaying a live edit', async () => {
     const first = connected()
     const { view, field, type } = await composer()
     await type('ab')
@@ -139,10 +139,96 @@ describe('Composer live typing', () => {
     second.open()
     second.receive(welcome)
     await nextTick()
+    expect((field.element as HTMLTextAreaElement).value).toBe('c')
+    expect(view.get('button[aria-pressed]').attributes('aria-pressed')).toBe('false')
+    expect(second.sent.filter(m => m.t === 'edit' || m.t === 'text')).toEqual([])
+    await view.get('button[aria-label="Type on the Mac"]').trigger('click')
+    expect(second.sent.filter(m => m.t === 'text')).toMatchObject([{ text: 'c' }])
     expect((field.element as HTMLTextAreaElement).value).toBe('')
 
     await type('x')
     expect(edits(second)).toEqual([{ t: 'edit', delete: 0, insert: 'x' }])
+    view.unmount()
+  })
+
+  it('does not backspace over another window when a cached typing panel returns', async () => {
+    const socket = connected()
+    const { default: Composer } = await import('../src/components/Composer.vue')
+    const showing = ref(true)
+    const view = mount(defineComponent({ render: () => h(KeepAlive, null, { default: () => showing.value ? h(Composer) : null }) }))
+    await view.get('textarea').setValue('first window')
+    showing.value = false
+    await nextTick()
+    showing.value = true
+    await nextTick()
+    expect(view.get('textarea').element.value).toBe('')
+    await view.get('textarea').setValue('second window')
+    expect(edits(socket).at(-1)).toEqual({ t: 'edit', delete: 0, insert: 'second window' })
+    view.unmount()
+  })
+
+  it('waits for the phone keyboard to finish a word across a reconnect before offering the draft', async () => {
+    const first = connected()
+    const { view, field, type } = await composer()
+    await type('first ')
+    await field.trigger('compositionstart')
+    first.drop()
+    field.element.value = 'first sec'
+    await field.trigger('input', { isComposing: true })
+    const second = connected()
+    await nextTick()
+    field.element.value = 'first second'
+    await field.trigger('compositionend')
+    expect(edits(second)).toEqual([])
+    expect(field.element.value).toBe('second')
+    expect(view.text()).toContain('Live paused')
+    await view.get('button[aria-label="Type on the Mac"]').trigger('click')
+    expect(second.sent.filter(m => m.t === 'text')).toMatchObject([{ text: 'second' }])
+    view.unmount()
+  })
+
+  it('sends a one-letter recovered draft as text, not as a pending shortcut', async () => {
+    const first = connected()
+    const { view, type } = await composer()
+    await view.get('[aria-label="Command"]').trigger('keydown', { key: 'Enter' })
+    first.drop()
+    await type('q')
+    const second = connected()
+    await nextTick()
+    await view.get('button[aria-label="Type on the Mac"]').trigger('click')
+    expect(second.sent.filter(m => m.t === 'tap' || m.t === 'text')).toMatchObject([{ t: 'text', text: 'q' }])
+    view.unmount()
+  })
+
+  it('lets the user discard an offline correction rather than editing text at a new caret', async () => {
+    const socket = connected()
+    const { view, field, type } = await composer()
+    await type('original')
+    socket.receive({ t: 'paused', paused: true })
+    await type('corrected')
+    await field.trigger('keydown', { key: 'Enter' })
+    socket.receive({ t: 'paused', paused: false })
+    await nextTick()
+    expect(field.element.value).toBe('corrected')
+    expect(edits(socket)).toEqual([{ t: 'edit', delete: 0, insert: 'original' }])
+    expect(socket.sent.some(m => m.t === 'tap')).toBe(false)
+    await view.get('[aria-label^="Clear the field"]').trigger('click')
+    await type('new')
+    expect(edits(socket).at(-1)).toEqual({ t: 'edit', delete: 0, insert: 'new' })
+    view.unmount()
+  })
+
+  it('does not send an existing draft when another typing panel enables Live', async () => {
+    const socket = connected()
+    const { settings } = await import('../src/lib/settings')
+    const { view, field, type } = await composer()
+    settings.liveTyping = false
+    await type('draft')
+    settings.liveTyping = true
+    await type('draft!')
+    expect(edits(socket)).toEqual([])
+    expect(field.element.value).toBe('draft!')
+    expect(view.find('button[aria-label="Type on the Mac"]').exists()).toBe(true)
     view.unmount()
   })
 
@@ -156,6 +242,7 @@ describe('Composer live typing', () => {
     expect((field.element as HTMLTextAreaElement).value).toBe('hello')
 
     const socket = connected()
+    await nextTick()
     await view.find('button[aria-label="Type on the Mac"]').trigger('click')
     expect(socket.sent.filter((m) => m.t === 'text')).toMatchObject([{ text: 'hello' }])
     expect((field.element as HTMLTextAreaElement).value).toBe('')

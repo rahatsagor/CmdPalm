@@ -31,6 +31,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Stop dictation even while the microphone is opening. The typing panel clears its listening preview on Stop and still accepts the final words.
 - Late clipboard and dictation results no longer type into another window after you leave the typing panel, pause control or disconnect.
 - Turn on **Simple typing layout** in Keyboard settings to make more room for the trackpad while using the phone keyboard.
+- Live typing keeps unsent edits for review after reconnecting. Switching tabs starts a fresh edit so corrections won’t backspace over another window’s text.
 - New Home Screen shortcuts use a short label based on the Mac’s name so you can tell your Macs apart.
 - Pin a live Display preview while using other tabs. Drag it or tap the grip to move it, tap the picture to open Display, or go fullscreen and return to the same tab.
 - Turn on **Tap display to click** in Display options to click directly on the live picture. Taps during a video interruption or resolution change are ignored.

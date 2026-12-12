@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLeft, Delete, Eraser, Mic, Send, Square } from '@lucide/vue'
-import { computed, onBeforeUnmount, onDeactivated, ref } from 'vue'
-import { onMessage, state } from '@/lib/connection'
+import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { state } from '@/lib/connection'
 import { haptic, holdPointer, keyHaptic } from '@/lib/haptics'
 import { onPageHidden, useHeldPointers } from '@/lib/heldPointers'
 import { edit, keyDown, keyUp, modifiers, pasteText, tap, tapChar, typeText } from '@/lib/input'
@@ -18,14 +18,16 @@ const field = ref<HTMLTextAreaElement>()
 const text = ref('')
 /** What the Mac has received from this field in live mode. */
 let sent = ''
-let composing = false
+let composing: false | 'active' | 'interrupted' = false
 
-const live = computed(() => settings.liveTyping)
+const canType = computed(() => state.status === 'connected' && !state.paused && state.features.permission)
+const reviewDraft = ref(false)
+const live = computed(() => settings.liveTyping && !reviewDraft.value)
 // Long sessions would make every diff slower and Delete key bursts larger.
 const MAX_LIVE = 2000
 
 function syncLive(): boolean {
-  if (!live.value || composing) return false
+  if (!live.value || composing || !canType.value) return false
   const next = text.value
   const change = diff(sent, next)
   if (change.delete === 0 && !change.insert) return true
@@ -46,17 +48,30 @@ function reset() {
   text.value = ''
   sent = ''
   composing = false
+  reviewDraft.value = false
 }
 
-// After a reconnect the Mac's caret may be anywhere, so live typing starts
-// over rather than deleting text based on what this field last sent.
-const offWelcome = onMessage((message) => {
-  if (message.t === 'welcome' && live.value) reset()
-})
-onBeforeUnmount(offWelcome)
+// Keep just an unsent suffix, or the full draft if a correction changed
+// earlier words. Never replay deletions against a different Mac caret.
+function forgetCaret() {
+  // v-model only receives the finished word at compositionend. Keep the
+  // sent prefix until then, or the entire phrase could be sent again.
+  if (composing) {
+    composing = 'interrupted'
+    return
+  }
+  if (text.value.startsWith(sent)) text.value = text.value.slice(sent.length)
+  sent = ''
+  reviewDraft.value = settings.liveTyping && !!text.value
+}
+
+watch(canType, ready => { if (ready) forgetCaret() }, { flush: 'sync' })
+// The preference is shared, but a draft belongs to just one typing panel.
+watch(() => settings.liveTyping, forgetCaret, { flush: 'sync' })
+onDeactivated(forgetCaret)
 
 function onBeforeInput(event: InputEvent) {
-  if (!live.value) return
+  if (!live.value || !canType.value) return
   // Delete / Return on an empty field still reach the Mac.
   if (event.inputType === 'deleteContentBackward' && text.value === '') {
     event.preventDefault()
@@ -69,7 +84,7 @@ function onBeforeInput(event: InputEvent) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.isComposing || composing) return
+  if (event.isComposing || composing || !canType.value) return
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     if (live.value) {
@@ -82,45 +97,34 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-function submit(withReturn = false) {
+function submit() {
+  if (!canType.value || composing) return
+  // A one-letter draft is text, not a shortcut with an old modifier.
+  if (reviewDraft.value) modifiers.clearLatched()
   if (!typeText(text.value)) return
-  if (withReturn) tap(Key.Return)
   reset()
   haptic('light')
 }
 
 function toggleLive() {
-  if (!settings.liveTyping) {
-    // Whatever is in the field goes to the Mac now; if it could not be sent,
-    // keep the draft and stay in non-live mode.
-    settings.liveTyping = true
-    sent = ''
-    composing = false
-    if (!syncLive()) {
-      settings.liveTyping = false
-      return
-    }
-    reset()
+  if (live.value) {
+    settings.liveTyping = false
     return
   }
-  settings.liveTyping = false
-  composing = false
-  // Any text already sent in live mode stays on the Mac; any unsent suffix
-  // (for example, typed while disconnected) stays in the field as a draft.
-  const unsent = sent && text.value.startsWith(sent) ? text.value.slice(sent.length) : text.value === sent ? '' : text.value
-  sent = ''
-  text.value = unsent
+  // Only an explicit tap in this panel can send its existing draft.
+  if (reviewDraft.value) return submit()
+  settings.liveTyping = true
+  reviewDraft.value = false
+  if (syncLive()) reset()
+  else settings.liveTyping = false
 }
 
-function onCompositionEnd() {
-  composing = false
-  syncLive()
-}
-
-function onBlur() {
+function finishComposition() {
   if (!composing) return
+  const interrupted = composing === 'interrupted'
   composing = false
-  syncLive()
+  if (interrupted) forgetCaret()
+  else syncLive()
 }
 
 const voiceOk = computed(() => state.features.voice && voiceSupported())
@@ -153,7 +157,10 @@ function cancelPending() {
 }
 onDeactivated(cancelPending)
 onBeforeUnmount(cancelPending)
-onPageHidden(cancelPending)
+onPageHidden(() => {
+  cancelPending()
+  if (document.visibilityState === 'hidden') forgetCaret()
+})
 
 // Browsers only offer the clipboard on secure (HTTPS) pages.
 const canPaste = typeof navigator.clipboard?.readText === 'function'
@@ -163,7 +170,7 @@ function pasteFromPhone() {
   navigator.clipboard
     .readText()
     .then((value) => {
-      if (request === pasteRequest && value && pasteText(value) && live.value) reset()
+      if (request === pasteRequest && canType.value && value && pasteText(value) && live.value) reset()
     })
     .catch(() => { if (request === pasteRequest) field.value?.focus() })
 }
@@ -180,11 +187,13 @@ const arrows = [
 const fingers = useHeldPointers(keyUp)
 
 function tapToolbarKey(code: number) {
+  if (!canType.value) return
   if (live.value) reset()
   tap(code)
 }
 
 function down(code: number, event: PointerEvent) {
+  if (!canType.value) return
   if (live.value) reset()
   holdPointer(event, true)
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
@@ -233,6 +242,7 @@ defineExpose({ focus: () => field.value?.focus() })
     </div>
 
     <div class="rounded-2xl border border-line bg-surface-2 focus-within:border-accent/60">
+      <p v-if="reviewDraft" role="status" class="px-3 pt-2.5 text-[13px] text-muted">Live paused. Send or clear this draft to resume.</p>
       <div v-if="micOn || voice.error" class="flex items-center gap-2 px-3 pt-2.5 text-[13px]" role="status">
         <span v-if="voice.active" class="size-2 shrink-0 rounded-full bg-bad" :style="{ transform: `scale(${1 + voice.level * 2.5})` }" />
         <span v-if="voice.error" class="text-bad">{{ voice.error }}</span>
@@ -253,9 +263,9 @@ defineExpose({ focus: () => field.value?.focus() })
         @input="syncLive"
         @beforeinput="onBeforeInput"
         @keydown="onKeydown"
-        @compositionstart="composing = true"
-        @compositionend="onCompositionEnd"
-        @blur="onBlur"
+        @compositionstart="composing = 'active'"
+        @compositionend="finishComposition"
+        @blur="finishComposition"
       />
       <div class="flex items-center gap-1 px-1.5 pb-1.5">
         <button
@@ -272,11 +282,12 @@ defineExpose({ focus: () => field.value?.focus() })
           type="button"
           class="grid size-8 place-items-center rounded-full text-muted"
           aria-label="Paste the phone clipboard on the Mac"
+          :disabled="!canType"
           @click="pasteFromPhone"
         >
           <ClipboardPaste :size="17" />
         </button>
-        <button v-if="text" type="button" class="grid size-8 place-items-center rounded-full text-muted" aria-label="Clear the field (keeps the Mac’s text)" @click="reset">
+        <button v-if="text || reviewDraft" type="button" class="grid size-8 place-items-center rounded-full text-muted" aria-label="Clear the field (keeps the Mac’s text)" @click="reset">
           <Eraser :size="17" />
         </button>
         <span class="flex-1" />
@@ -295,7 +306,7 @@ defineExpose({ focus: () => field.value?.focus() })
           v-if="!live"
           type="button"
           class="grid size-9 place-items-center rounded-full bg-accent text-accent-text disabled:opacity-40"
-          :disabled="!text"
+          :disabled="!text || !canType"
           aria-label="Type on the Mac"
           @click="submit()"
         >

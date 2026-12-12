@@ -130,6 +130,9 @@ and follows the Mac when you switch input sources. Shortcuts arrive intact
 even on shaky Wi-Fi, and you can hold several keys at once for any
 combination. Sideways keyboard fills an upright phone with the full Mac
 keyboard.
+In **Type**, use **Live** to type as you go or turn it off to review a draft.
+If the connection drops, unsent edits stay in the open panel for review.
+Send or clear the draft to resume Live.
 
 </td>
 </tr>
