@@ -76,6 +76,6 @@ const qualities = [
     :format="(value) => `${Math.round(value * 100)}%`"
   />
   <p class="mt-3 text-[13px] leading-relaxed text-muted">
-    Pinch to zoom and drag to look around. Pin a live preview to see it on other tabs, then drag it or tap its grip to switch corners.
+    Pinch to zoom and drag to look around. In fullscreen, rotate the picture left or right and tap the angle to turn it upright. Pin a live preview to see it on other tabs, then drag it or tap its grip to switch corners.
   </p>
 </template>

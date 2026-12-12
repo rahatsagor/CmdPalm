@@ -192,6 +192,10 @@ fullscreen entry/exit, stopping, switching modes, and background cleanup.
 Check fullscreen keyboard entry and exit, then rotate between portrait and
 landscape while viewing. Hidden navigation must remain inaccessible, and
 normal controls must work again after Exit or Stop.
+With the phone upright, turn the fullscreen picture both ways. Check that the
+whole image fits, taps still hit the right pixels, black bars ignore taps,
+and pinch and pan follow your fingers. Fit keeps the angle; tapping the angle
+or exiting fullscreen restores the upright picture without a new connection.
 
 Pin a live stream and switch to Trackpad. Tap the grip to change corners,
 drag the grip and picture, and check that neither drag opens Display. The

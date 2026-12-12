@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Grip, LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcw, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
+import { Grip, LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcwSquare, RotateCwSquare, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch, watchPostEffect } from 'vue'
 import DisplayPreferences from '@/components/DisplayPreferences.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
@@ -28,6 +28,8 @@ const floatingCard = computed(() => props.floating && !fullView.value)
 const size = reactive({ width: 0, height: 0 })
 const zoom = ref(1)
 const pan = reactive({ x: 0, y: 0 })
+const rotation = ref(0)
+const sideways = computed(() => rotation.value % 180 !== 0)
 let observer: ResizeObserver | undefined
 const pointers = new Map<number, { x: number; y: number }>()
 let tap: { id: number; x: number; y: number; time: number } | undefined
@@ -111,11 +113,26 @@ const controlsHeight = computed(() => wide.value ? size.height : Math.max(0, siz
 const compactPreview = computed(() => !fullView.value && settings.displayControls !== 'view' && (wide.value ? size.height : previewLength.value) < 140)
 const media = reactive({ width: 0, height: 0 })
 const previewSize = reactive({ width: 0, height: 0 })
+const orientedSize = computed(() => sideways.value ? { width: media.height, height: media.width } : media)
+const mediaStyle = computed(() => {
+  if (floatingCard.value) return
+  const transform = `translate(${pan.x}px, ${pan.y}px) rotate(${rotation.value}deg) scale(${zoom.value})`
+  if (!sideways.value) return { transform }
+  // Give object-contain the long edge of the phone before turning the picture.
+  return {
+    position: 'absolute' as const, top: '50%', left: '50%', maxWidth: 'none',
+    width: `${previewSize.height}px`, height: `${previewSize.width}px`,
+    transform: `translate(-50%, -50%) ${transform}`,
+  }
+})
+function fitScale(width: number, height: number) {
+  return Math.min(width / orientedSize.value.width, height / orientedSize.value.height)
+}
 const maxZoom = computed(() => {
   const floor = screen.original ? 8 : 4
   const ceiling = screen.original ? 12 : 8
   if (!media.width || !media.height || !previewSize.width || !previewSize.height) return floor
-  const fit = Math.min(previewSize.width / media.width, previewSize.height / media.height)
+  const fit = fitScale(previewSize.width, previewSize.height)
   if (!Number.isFinite(fit) || fit <= 0) return floor
   return Math.max(floor, Math.min(ceiling, Math.round((4 / fit) * 10) / 10))
 })
@@ -179,6 +196,7 @@ function enterFullscreen() {
 function leaveFullscreen(restoreFocus = true) {
   const wasFull = fullView.value
   fullView.value = false
+  if (rotation.value) rotateDisplay(0)
   fullscreenObserver?.disconnect(); fullscreenObserver = undefined
   for (const [element, previous] of outsideFullscreen) restoreInert(element, previous)
   outsideFullscreen.clear()
@@ -226,6 +244,10 @@ onBeforeUnmount(() => {
 
 function resetGesture() { pointers.clear(); gesture = undefined; tap = undefined }
 function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; resetGesture() }
+function rotateDisplay(degrees: number) {
+  rotation.value = (degrees + 360) % 360
+  resetZoom()
+}
 watch(() => [settings.displayId, settings.displayQuality], () => { stopViewing(); resetZoom() }, { flush: 'sync' })
 watch(() => screen.status, (status) => {
   if (status !== 'live') resetZoom()
@@ -350,23 +372,31 @@ function clampPan() {
   if (floatingCard.value) return
   if (!element || !width || !height) { pan.x = 0; pan.y = 0; return }
   if (zoom.value > maxZoom.value) zoom.value = maxZoom.value
-  const fit = Math.min(element.clientWidth / width, element.clientHeight / height)
-  const x = Math.max(0, (width * fit * zoom.value - element.clientWidth) / 2)
-  const y = Math.max(0, (height * fit * zoom.value - element.clientHeight) / 2)
+  const scale = fitScale(element.clientWidth, element.clientHeight) * zoom.value
+  const x = Math.max(0, (orientedSize.value.width * scale - element.clientWidth) / 2)
+  const y = Math.max(0, (orientedSize.value.height * scale - element.clientHeight) / 2)
   pan.x = Math.min(x, Math.max(-x, pan.x))
   pan.y = Math.min(y, Math.max(-y, pan.y))
 }
 
 function changeZoom(value: number) { zoom.value = Math.max(1, Math.min(maxZoom.value, value)); clampPan() }
 
-/** Inverse of object-contain and the preview's center-origin zoom and pan. */
+/** Pan stays in phone coordinates. Undo the turn around the picture's center
+ * before normalizing a tap against the Mac's unrotated pixels. */
 function pointOnDisplay(clientX: number, clientY: number) {
   const bounds = preview.value?.getBoundingClientRect()
   if (!bounds || !media.width || !media.height) return
-  const scale = Math.min(bounds.width / media.width, bounds.height / media.height) * zoom.value
+  const scale = fitScale(bounds.width, bounds.height) * zoom.value
   if (!Number.isFinite(scale) || scale <= 0) return
-  const x = 0.5 + (clientX - bounds.left - bounds.width / 2 - pan.x) / (media.width * scale)
-  const y = 0.5 + (clientY - bounds.top - bounds.height / 2 - pan.y) / (media.height * scale)
+  let dx = (clientX - bounds.left - bounds.width / 2 - pan.x) / scale
+  let dy = (clientY - bounds.top - bounds.height / 2 - pan.y) / scale
+  switch (rotation.value) {
+    case 90: [dx, dy] = [dy, -dx]; break
+    case 180: [dx, dy] = [-dx, -dy]; break
+    case 270: [dx, dy] = [-dy, dx]; break
+  }
+  const x = 0.5 + dx / media.width
+  const y = 0.5 + dy / media.height
   if (x >= 0 && x < 1 && y >= 0 && y < 1) return { x, y }
 }
 
@@ -506,14 +536,23 @@ function up(event: PointerEvent) {
         role="region"
         :aria-label="fullView ? 'Fullscreen Mac display' : floating ? 'Floating Mac display' : 'Mac display preview'"
         class="display-preview relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-black"
-        :class="[fullView ? 'fixed! inset-0 z-[100] px-2 pt-[calc(env(safe-area-inset-top)+52px)] pb-[env(safe-area-inset-bottom)]' : 'rounded-2xl', { 'float-frame': floatingCard }]"
+        :class="[fullView ? 'fixed! inset-0 z-[100] safe-top safe-bottom pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))]' : 'rounded-2xl', { 'float-frame': floatingCard }]"
         :style="fullView ? undefined : floating ? { flex: '1 1 0%' } : previewStyle"
       >
-        <div v-if="fullView" class="absolute inset-x-2 top-[env(safe-area-inset-top)] flex h-12 items-center justify-between gap-2 text-white">
-          <span class="min-w-0 truncate px-2 text-[13px]">{{ display?.name }}{{ screen.original ? ' · HD text · lossless' : '' }}</span>
-          <button type="button" class="flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-[13px]" @click="stopViewing()"><Square :size="15" />Stop</button>
-          <button type="button" class="flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-[13px]" @click="leaveFullscreen()"><Minimize :size="17" />Exit</button>
+        <div v-if="fullView" class="flex h-13 shrink-0 items-center justify-between gap-1 text-white">
+          <span class="fullscreen-name min-w-0 flex-1 truncate px-2 text-[13px]">{{ display?.name }}{{ screen.original ? ' · HD text · lossless' : '' }}</span>
+          <div class="flex shrink-0 items-center rounded-xl bg-white/10" role="group" aria-label="Display rotation">
+            <button type="button" class="grid size-11 place-items-center rounded-xl active:bg-white/15" aria-label="Rotate display left" title="Rotate left" @click="rotateDisplay(rotation - 90)"><RotateCcwSquare :size="19" /></button>
+            <button type="button" class="size-11 text-[13px] font-medium text-accent tabular-nums disabled:cursor-default disabled:text-white/70" :disabled="!rotation" aria-label="Reset display rotation" title="Return to upright" @click="rotateDisplay(0)">
+              <span aria-live="polite">{{ rotation }}°</span>
+            </button>
+            <button type="button" class="grid size-11 place-items-center rounded-xl active:bg-white/15" aria-label="Rotate display right" title="Rotate right" @click="rotateDisplay(rotation + 90)"><RotateCwSquare :size="19" /></button>
+          </div>
+          <button type="button" class="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-[13px]" @click="stopViewing()"><Square :size="15" />Stop</button>
+          <button type="button" class="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-[13px]" @click="leaveFullscreen()"><Minimize :size="17" />Exit</button>
         </div>
+        <!-- Keep the picture a click target too. Touch browsers otherwise
+             retarget taps near its edges to the closest toolbar button. -->
         <div
           ref="preview"
           class="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden"
@@ -523,6 +562,7 @@ function up(event: PointerEvent) {
           @pointerup="up"
           @pointercancel="up"
           @lostpointercapture="up"
+          @click.self.prevent
           @contextmenu.prevent
         >
         <video
@@ -534,7 +574,7 @@ function up(event: PointerEvent) {
           disablepictureinpicture
           class="pointer-events-none h-full w-full object-contain"
           :class="{ 'opacity-0': !live }"
-          :style="floatingCard ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+          :style="mediaStyle"
           aria-label="Live view of the selected Mac display"
           @loadedmetadata="clampPan"
           @resize="clampPan"
@@ -545,7 +585,7 @@ function up(event: PointerEvent) {
           role="img"
           aria-label="Lossless HD view of the selected Mac display"
           class="pointer-events-none h-full w-full object-contain"
-          :style="floatingCard ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+          :style="mediaStyle"
           @load="clampPan"
         />
         <div v-if="!live && !floating" class="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto px-5 py-3 text-center text-[#d7dce2]" role="status" aria-live="polite">
@@ -606,7 +646,7 @@ function up(event: PointerEvent) {
           ><LocateFixed :size="16" /><span class="pointer-label">Pointer here</span></button>
           <div class="flex items-center rounded-xl bg-black/70 text-white">
             <button type="button" class="grid size-11 place-items-center disabled:opacity-30" aria-label="Zoom out preview" :disabled="zoom <= 1" @click="changeZoom(zoom / 1.4)"><ZoomOut :size="17" /></button>
-            <button type="button" class="grid h-11 min-w-10 place-items-center text-[12px] tabular-nums" aria-label="Fit display in preview" @click="resetZoom"><RotateCcw v-if="zoom > 1" :size="16" /><span v-else>Fit</span></button>
+            <button type="button" class="grid h-11 min-w-10 place-items-center text-[12px]" aria-label="Fit display in preview" @click="resetZoom">Fit</button>
             <button type="button" class="grid size-11 place-items-center disabled:opacity-30" aria-label="Zoom in preview" :disabled="zoom >= maxZoom" @click="changeZoom(zoom * 1.4)"><ZoomIn :size="17" /></button>
           </div>
         </div>
@@ -645,6 +685,9 @@ function up(event: PointerEvent) {
 }
 .display-preview { container-type: inline-size; }
 .float-frame { container-type: size; }
+@container (width < 360px) {
+  .fullscreen-name { display: none; }
+}
 @container (height < 88px) {
   .float-button { top: 50%; bottom: auto; transform: translateY(-50%); }
   .float-fullscreen { left: 44px; }

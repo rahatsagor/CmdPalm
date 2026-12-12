@@ -189,10 +189,12 @@ describe('floating display', () => {
     expect(panel.style.transform).toBe('')
     expect(app.get('.trackpad').element.closest('[inert]')).not.toBeNull()
     expect(region.find('button[aria-label="Zoom in preview"]').exists()).toBe(true)
+    await region.get('[aria-label="Rotate display right"]').trigger('click')
     await button(app, 'Exit').trigger('click')
     await nextTick()
     expect(app.get('.trackpad').element.closest('[inert]')).toBeNull()
     expect(app.get('[aria-label="Floating Mac display"]').get('video').element).toBe(media)
+    expect(media.style.transform).toBe('')
     expect(document.activeElement).toBe(fullscreen.element)
     expect(panel.style.transform).toBe(moved)
     expect(settings.tab).toBe('trackpad')
@@ -342,6 +344,71 @@ describe('floating display', () => {
 })
 
 describe('tapping the display', () => {
+  it.each(['video', 'canvas'])('turns the fullscreen %s without changing streams or clicking the wrong Mac pixel', async (kind) => {
+    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
+    let resize!: ResizeObserverCallback
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { resize = cb }
+      observe() {}
+      disconnect() {}
+    })
+    const { settings } = await import('../src/lib/settings')
+    settings.displayTapToClick = true
+    const { view } = await mountViewer()
+    await viewing.startViewing()
+    viewing.screen.original = kind === 'canvas'
+    viewing.screen.status = 'live'
+    await nextTick()
+    await view.get('[aria-label="Fullscreen display"]').trigger('click')
+    const picture = view.get(kind).element as HTMLCanvasElement | HTMLVideoElement
+    const preview = picture.parentElement!
+    const bounds = new DOMRect(10, 20, 240, 400)
+    Object.defineProperties(preview, { clientWidth: { value: bounds.width }, clientHeight: { value: bounds.height } })
+    vi.spyOn(preview, 'getBoundingClientRect').mockReturnValue(bounds)
+    vi.spyOn(preview, 'setPointerCapture').mockImplementation(() => {})
+    if (picture instanceof HTMLCanvasElement) { picture.width = 400; picture.height = 200 }
+    else Object.defineProperties(picture, { videoWidth: { value: 400 }, videoHeight: { value: 200 } })
+    resize([{ target: preview, contentRect: bounds, borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }], {} as ResizeObserver)
+    const pointer = (type: string, x: number, y: number) => preview.dispatchEvent(new PointerEvent(type, { button: 0, clientX: x, clientY: y, pointerId: 1 }))
+    const tap = (x: number, y: number) => { pointer('pointerdown', x, y); pointer('pointerup', x, y) }
+    const press = (name: string) => view.get(`[aria-label="${name}"]`).trigger('click')
+
+    pointer('pointerdown', 130, 220)
+    await press('Rotate display right')
+    pointer('pointerup', 130, 220)
+    expect(picture.style.width).toBe('400px')
+    expect(picture.style.height).toBe('240px')
+    tap(15, 120) // Black bar alongside the turned picture.
+    tap(180, 120)
+    await press('Zoom in preview')
+    pointer('pointerdown', 130, 220)
+    pointer('pointermove', 230, 120)
+    pointer('pointerup', 230, 120)
+    // At 1.4x the pan is limited to 20 px right and 80 px up in phone axes.
+    tap(150, 140)
+    await press('Fit display in preview')
+    tap(180, 120)
+    await press('Rotate display right')
+    tap(190, 190)
+    await press('Rotate display right')
+    tap(180, 120)
+    await press('Reset display rotation')
+    tap(190, 190)
+    await press('Rotate display left')
+    tap(180, 120)
+    await button(view, 'Exit').trigger('click')
+    expect(view.find('[aria-label="Rotate display left"]').exists()).toBe(false)
+    expect(picture.style.width).toBe('')
+    await press('Fullscreen display')
+    expect(view.get('[aria-label="Reset display rotation"]').attributes('disabled')).toBeDefined()
+    expect(view.get(kind).element).toBe(picture)
+    const sent = lastSocket().sent
+    expect(sent.filter(m => m.t === 'displayStart')).toHaveLength(1)
+    expect(sent.filter(m => m.t === 'displayTap').map(m => [m.x, m.y])).toEqual([
+      [0.25, 0.25], [0.5, 0.5], [0.25, 0.25], [0.25, 0.75], [0.75, 0.75], [0.75, 0.25], [0.75, 0.75],
+    ])
+  })
+
   it('maps the visible picture and rejects margins, pans, pinches, interruptions and mid-tap rotation', async () => {
     vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     const socket = lastSocket()
