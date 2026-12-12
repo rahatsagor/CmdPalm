@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Grip, LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcw, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch, watchPostEffect } from 'vue'
 import DisplayPreferences from '@/components/DisplayPreferences.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
 import Segmented from '@/components/Segmented.vue'
@@ -9,7 +9,7 @@ import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { notify, state as connection } from '@/lib/connection'
 import { viewerFullscreen as fullView } from '@/lib/display'
 import { releaseAll } from '@/lib/input'
-import { layout } from '@/lib/layout'
+import { activeTrackpad } from '@/lib/layout'
 import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing, tapDisplay } from '@/lib/screen'
 import { settings } from '@/lib/settings'
 import KeyboardView from './KeyboardView.vue'
@@ -39,25 +39,58 @@ let fullscreenObserver: MutationObserver | undefined
 const outsideFullscreen = new Map<HTMLElement, string | null>()
 
 type Point = { x: number; y: number }
-const FLOAT_GUTTER = 12
+const defaultInset = { left: 12, right: 12, top: 12, bottom: 12 }
+const PAD_GAP = 4
+// On a short pad, fit the three controls and a picture tap side by side.
+const MIN_CARD_WIDTH = 4 * 44 + 2
+const MIN_CARD_HEIGHT = 44 + 2
 const FLOAT_STEP = 32
 const floatPosition = ref<Point>({ x: 1, y: 1 })
 let floatDrag: { id: number; pointer: Point; origin: Point; travel: Point; moved: boolean } | undefined
 let skipFloatClick = false
-// Keep the trackpad's click and dictation buttons reachable in both orientations.
-const floatInset = computed(() => {
-  if (settings.tab !== 'trackpad') return { x: 0, y: 0 }
-  return layout.compact ? { x: settings.clickButtons ? 104 : 64, y: 0 } : { x: 0, y: 64 }
+const floatInset = ref(defaultInset)
+// Measure the pad instead of guessing the height of the typing panel. Keep
+// the video in its own view so switching tabs never reattaches the stream.
+watchPostEffect((cleanup) => {
+  const parent = floatingCard.value ? panel.value?.offsetParent : null
+  const pad = activeTrackpad.value
+  if (!(parent instanceof HTMLElement) || !pad || !parent.contains(pad)) {
+    floatInset.value = defaultInset
+    return
+  }
+  const measure = () => {
+    const frame = parent.getBoundingClientRect()
+    const area = pad.getBoundingClientRect()
+    if (area.width < MIN_CARD_WIDTH + 2 * PAD_GAP) { floatInset.value = defaultInset; return }
+    const top = Math.max(0, area.top - frame.top + PAD_GAP)
+    floatInset.value = {
+      left: Math.max(PAD_GAP, area.left - frame.left + PAD_GAP),
+      right: Math.max(PAD_GAP, frame.right - area.right + PAD_GAP),
+      top,
+      bottom: Math.max(0, Math.min(frame.bottom - area.bottom + PAD_GAP, frame.height - top - MIN_CARD_HEIGHT)),
+    }
+  }
+  measure()
+  const observer = new ResizeObserver(measure)
+  observer.observe(parent)
+  observer.observe(pad)
+  cleanup(() => observer.disconnect())
 })
 const floatStyle = computed(() => {
   const { x, y } = floatPosition.value
-  const width = `calc(100% - ${FLOAT_GUTTER * 2 + floatInset.value.x}px)`
-  const height = `calc(100% - ${FLOAT_GUTTER * 2 + floatInset.value.y}px)`
+  const { left, right, top, bottom } = floatInset.value
+  const width = `calc(100% - ${left + right}px)`
+  const height = `calc(100% - ${top + bottom}px)`
+  // With aspect-ratio, WebKit also shrinks the width to match max-height,
+  // which can leave the picture completely covered by the buttons.
+  const cardWidth = `clamp(${MIN_CARD_WIDTH}px, 48vw, 240px)`
   // Anchor to a fraction of the available space so rotation keeps the preview in bounds.
   return {
-    left: `calc(${FLOAT_GUTTER}px + ${width} * ${x})`,
-    top: `calc(${FLOAT_GUTTER}px + ${height} * ${y})`,
+    left: `calc(${left}px + ${width} * ${x})`,
+    top: `calc(${top}px + ${height} * ${y})`,
     transform: `translate(${-100 * x}%, ${-100 * y}%)`,
+    width: cardWidth,
+    height: `calc(${cardWidth} * 9 / 16)`,
     maxWidth: width,
     maxHeight: height,
   }
@@ -217,9 +250,10 @@ function floatTravel(): Point {
   const element = panel.value
   const parent = element?.offsetParent
   if (!element || !(parent instanceof HTMLElement)) return { x: 0, y: 0 }
+  const { left, right, top, bottom } = floatInset.value
   return {
-    x: Math.max(0, parent.clientWidth - element.offsetWidth - FLOAT_GUTTER * 2 - floatInset.value.x),
-    y: Math.max(0, parent.clientHeight - element.offsetHeight - FLOAT_GUTTER * 2 - floatInset.value.y),
+    x: Math.max(0, parent.clientWidth - element.offsetWidth - left - right),
+    y: Math.max(0, parent.clientHeight - element.offsetHeight - top - bottom),
   }
 }
 
@@ -269,9 +303,13 @@ function activateFloatingPreview(event: MouseEvent, action: 'expand' | 'move') {
   if (action === 'expand') {
     emit('expand')
   } else {
-    // A tap moves clockwise from the nearest corner, without requiring a drag.
+    // Cycle clockwise, skipping corners that coincide when the phone
+    // keyboard leaves only enough room to move sideways.
     const { x, y } = floatPosition.value
-    floatPosition.value = { x: y < 0.5 ? 1 : 0, y: x < 0.5 ? 0 : 1 }
+    const travel = floatTravel()
+    if (travel.y <= TAP_SLOP) floatPosition.value = { x: x < 0.5 ? 1 : 0, y }
+    else if (travel.x <= TAP_SLOP) floatPosition.value = { x, y: y < 0.5 ? 1 : 0 }
+    else floatPosition.value = { x: y < 0.5 ? 1 : 0, y: x < 0.5 ? 0 : 1 }
   }
 }
 
@@ -397,7 +435,7 @@ function up(event: PointerEvent) {
     ref="panel"
     class="flex min-h-0 flex-col"
     :class="{
-      'absolute z-[9] aspect-video w-[clamp(164px,48vw,240px)] overflow-hidden rounded-2xl border border-line-strong bg-black shadow-xl': floatingCard,
+      'absolute z-[9] overflow-hidden rounded-2xl border border-line-strong bg-black shadow-xl': floatingCard,
       'absolute inset-0': floating && fullView,
       'h-full gap-2 px-2 pt-1 pb-2': !floating,
     }"
@@ -468,7 +506,7 @@ function up(event: PointerEvent) {
         role="region"
         :aria-label="fullView ? 'Fullscreen Mac display' : floating ? 'Floating Mac display' : 'Mac display preview'"
         class="display-preview relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-black"
-        :class="fullView ? 'fixed! inset-0 z-[100] px-2 pt-[calc(env(safe-area-inset-top)+52px)] pb-[env(safe-area-inset-bottom)]' : 'rounded-2xl'"
+        :class="[fullView ? 'fixed! inset-0 z-[100] px-2 pt-[calc(env(safe-area-inset-top)+52px)] pb-[env(safe-area-inset-bottom)]' : 'rounded-2xl', { 'float-frame': floatingCard }]"
         :style="fullView ? undefined : floating ? { flex: '1 1 0%' } : previewStyle"
       >
         <div v-if="fullView" class="absolute inset-x-2 top-[env(safe-area-inset-top)] flex h-12 items-center justify-between gap-2 text-white">
@@ -550,7 +588,7 @@ function up(event: PointerEvent) {
               @click="activateFloatingPreview($event, 'move')"
             ><Grip :size="18" /></button>
           </div>
-          <button type="button" class="float-button bottom-0 left-0" aria-label="Fullscreen display" :disabled="!live" @click="enterFullscreen">
+          <button type="button" class="float-button float-fullscreen bottom-0 left-0" aria-label="Fullscreen display" :disabled="!live" @click="enterFullscreen">
             <Maximize :size="17" />
           </button>
           <button type="button" class="float-button top-0 right-0" aria-label="Stop floating preview" @click="stopViewing()">
@@ -606,6 +644,11 @@ function up(event: PointerEvent) {
   @apply bg-accent text-accent-text;
 }
 .display-preview { container-type: inline-size; }
+.float-frame { container-type: size; }
+@container (height < 88px) {
+  .float-button { top: 50%; bottom: auto; transform: translateY(-50%); }
+  .float-fullscreen { left: 44px; }
+}
 .pointer-label { display: none; }
 @container (min-width: 300px) {
   .pointer-label { display: inline; }

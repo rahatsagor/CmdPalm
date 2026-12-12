@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { pointer, runAction } from '@/lib/connection'
 import { GestureRecognizer, type Direction, type GestureHandler } from '@/lib/gestures'
 import { haptic, holdPointer } from '@/lib/haptics'
 import { onPageHidden } from '@/lib/heldPointers'
 import { beginPointerGesture, buttonDown, buttonUp, click, tap } from '@/lib/input'
 import { Key } from '@/lib/keys'
-import { layout } from '@/lib/layout'
+import { activeTrackpad, layout } from '@/lib/layout'
 import { PointerGain } from '@/lib/pointerGain'
 import { GestureKind, Mod, ScrollPhase } from '@/lib/protocol'
 import { settings, type GestureMap } from '@/lib/settings'
@@ -102,11 +102,20 @@ function resetSurface() {
   dragging.value = false
   touches.clear()
 }
-onBeforeUnmount(() => recognizer.reset())
+function activate() {
+  if (surface.value?.isConnected) activeTrackpad.value = surface.value
+}
 // A finger down when the tab changes, control pauses, or the page hides never
 // reports lifting; without this it would count as a second finger on return,
 // turning pointing into scrolling, or leave drag lock visually stuck.
-onDeactivated(resetSurface)
+function deactivate() {
+  if (activeTrackpad.value === surface.value) activeTrackpad.value = undefined
+  resetSurface()
+}
+onMounted(activate)
+onActivated(activate)
+onBeforeUnmount(deactivate)
+onDeactivated(deactivate)
 onPageHidden(resetSurface)
 
 function local(event: PointerEvent) {

@@ -34,6 +34,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Live typing keeps unsent edits for review after reconnecting. Switching tabs starts a fresh edit so corrections won’t backspace over another window’s text.
 - New Home Screen shortcuts use a short label based on the Mac’s name so you can tell your Macs apart.
 - Pin a live Display preview while using other tabs. Drag it or tap the grip to move it, tap the picture to open Display, or go fullscreen and return to the same tab.
+- The pinned picture fits over the trackpad instead of covering the typing panel or Send. Its buttons line up in one row when space is tight.
 - Opening the fullscreen display turns off the microphone, cancels pending pastes and stops held controls on the tab it covers.
 - Turn on **Tap display to click** in Display options to click directly on the live picture. Taps during a video interruption or resolution change are ignored.
 - Touch and hold an open app in Apps to move its front window to another display. Refresh the list right there after connecting a monitor, or see what to do if the window can’t move.

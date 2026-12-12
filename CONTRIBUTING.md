@@ -198,6 +198,10 @@ drag the grip and picture, and check that neither drag opens Display. The
 fullscreen button should fill the viewport; Exit should restore Trackpad
 and the previous card position. Tap the picture to open Display without
 restarting the stream. Switch tabs again and close the card to end viewing.
+With the card pinned, open the typing panel on Trackpad and in Keyboard →
+Type. Turn Live off. Check that you can reach the field, Send and each card
+button with the phone keyboard open, including in a short viewport. Drag to
+both ends of the pad and rotate the phone without restarting the stream.
 
 For capture lifecycle changes, overlap display-list refreshes with monitor
 change notifications while a view is active. Also stop a capture while it is

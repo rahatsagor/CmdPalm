@@ -296,6 +296,49 @@ describe('floating display', () => {
     await picture.trigger('click', { detail: 1 })
     expect(settings.tab).toBe('display')
   })
+
+  it('limits movement to the resized trackpad, then frees it on a tab without a pad', async () => {
+    const { app, DisplayView, settings, media } = await pinDisplay()
+    const panel = app.getComponent(DisplayView).element as HTMLElement
+    const parent = panel.parentElement!
+    Object.defineProperties(parent, { clientWidth: { value: 390 }, clientHeight: { value: 600 } })
+    Object.defineProperties(panel, { offsetParent: { value: parent }, offsetWidth: { value: 180 }, offsetHeight: { value: 100 } })
+    vi.spyOn(parent, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 48, 390, 600))
+    let resizePad!: () => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private resize: () => void) {}
+      observe(el: Element) { if (el.classList.contains('trackpad')) resizePad = this.resize }
+      disconnect() {}
+    })
+    settings.tab = 'trackpad'
+    await nextTick()
+    const pad = app.get('.trackpad').element
+    const bounds = vi.spyOn(pad, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 104, 374, 470))
+    resizePad()
+    const grip = app.get('[aria-label="Move floating preview"]')
+    await grip.trigger('keydown', { key: 'ArrowUp' })
+    expect(panel.style.transform).not.toBe('translate(-100%, 0%)')
+
+    await app.get('button[aria-label="Type on the Mac"]').trigger('click')
+    bounds.mockReturnValue(new DOMRect(8, 52, 374, 120))
+    resizePad()
+    await grip.trigger('keydown', { key: 'ArrowUp' })
+    expect(panel.style.transform).toBe('translate(-100%, 0%)')
+
+    // With no vertical room, every tap still moves to the opposite side.
+    bounds.mockReturnValue(new DOMRect(8, 52, 374, 108))
+    resizePad()
+    await grip.trigger('click')
+    expect(panel.style.transform).toBe('translate(0%, 0%)')
+    await grip.trigger('click')
+    expect(panel.style.transform).toBe('translate(-100%, 0%)')
+
+    settings.tab = 'media'
+    await flushPromises()
+    await grip.trigger('keydown', { key: 'ArrowDown' })
+    expect(panel.style.transform).not.toBe('translate(-100%, -100%)')
+    expect(app.get('video').element).toBe(media)
+  })
 })
 
 describe('tapping the display', () => {
