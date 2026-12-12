@@ -130,6 +130,56 @@ describe('voice typing', () => {
     expect(sentTypes(socket)).toEqual([])
   })
 
+  it.each(['resume', 'worklet'])('can stop the microphone during %s without cancelling a later recording', async (stage) => {
+    const socket = connected()
+    const { default: Composer } = await import('../src/components/Composer.vue')
+    const view = mount(Composer)
+    let finishSetup!: () => void
+    const stalled = new Promise<void>(resolve => { finishSetup = resolve })
+    const close = vi.fn(async () => {})
+    vi.stubGlobal('AudioContext', class extends FakeAudioContext {
+      override resume = () => stage === 'resume' ? stalled : Promise.resolve()
+      override audioWorklet = { addModule: () => stalled }
+      override close = close
+    })
+    const stop = vi.fn()
+    await view.get('button[aria-label="Dictate"]').trigger('click')
+    microphone.shift()!({ getTracks: () => [{ stop }] } as unknown as MediaStream)
+    await flushPromises()
+    expect(view.get('[role="status"]').text()).toContain('Opening microphone')
+    await view.get('button[aria-label="Stop dictation"]').trigger('click')
+    expect(stop).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
+    expect(sentTypes(socket)).toEqual([])
+
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    await flushPromises()
+    await view.get('button[aria-label="Dictate"]').trigger('click')
+    microphone.shift()!(fakeStream())
+    await flushPromises()
+    finishSetup()
+    await flushPromises()
+    expect(voiceLib.voice.active).toBe(true)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(sentTypes(socket)).toEqual(['voiceStart'])
+    view.unmount()
+  })
+
+  it('clears the partial preview on Stop but still types the final transcript', async () => {
+    const socket = connected()
+    const heard: string[] = []
+    const started = voiceLib.startVoice(text => heard.push(text))
+    microphone.shift()!(fakeStream())
+    await started
+    const id = socket.sent.find(message => message.t === 'voiceStart')!.id
+    socket.receive({ t: 'voice', state: 'listening', text: 'before', final: false, id })
+    expect(voiceLib.voice.partial).toBe('before')
+    await voiceLib.stopVoice()
+    expect(voiceLib.voice.partial).toBe('')
+    socket.receive({ t: 'voice', state: 'stopped', text: 'before and after', final: true, id })
+    expect(heard).toEqual(['before and after'])
+  })
+
   it("keeps a new dictation when the Mac's stop for the previous one arrives late", async () => {
     const socket = connected()
     const heard: string[] = []

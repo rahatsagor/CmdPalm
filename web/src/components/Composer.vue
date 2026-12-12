@@ -124,9 +124,10 @@ function onBlur() {
 }
 
 const voiceOk = computed(() => state.features.voice && voiceSupported())
+const micOn = computed(() => voice.active || voice.starting)
 
 async function toggleVoice() {
-  if (voice.active) {
+  if (micOn.value) {
     await stopVoice()
     return
   }
@@ -220,10 +221,10 @@ defineExpose({ focus: () => field.value?.focus() })
     </div>
 
     <div class="rounded-2xl border border-line bg-surface-2 focus-within:border-accent/60">
-      <div v-if="voice.active || voice.partial || voice.error" class="flex items-center gap-2 px-3 pt-2.5 text-[13px]" aria-live="polite">
+      <div v-if="micOn || voice.error" class="flex items-center gap-2 px-3 pt-2.5 text-[13px]" role="status">
         <span v-if="voice.active" class="size-2 shrink-0 rounded-full bg-bad" :style="{ transform: `scale(${1 + voice.level * 2.5})` }" />
         <span v-if="voice.error" class="text-bad">{{ voice.error }}</span>
-        <span v-else class="truncate text-muted">{{ voice.partial || 'Listening…' }}</span>
+        <span v-else class="truncate text-muted">{{ voice.starting ? 'Opening microphone…' : voice.partial || 'Listening…' }}</span>
       </div>
       <textarea
         ref="field"
@@ -271,11 +272,11 @@ defineExpose({ focus: () => field.value?.focus() })
           v-if="voiceOk"
           type="button"
           class="grid size-9 place-items-center rounded-full transition-colors"
-          :class="voice.active ? 'bg-bad text-white' : 'bg-surface-3 text-text'"
-          :aria-label="voice.active ? 'Stop dictation' : 'Dictate'"
+          :class="micOn ? 'bg-bad text-white' : 'bg-surface-3 text-text'"
+          :aria-label="micOn ? 'Stop dictation' : 'Dictate'"
           @click="toggleVoice"
         >
-          <Square v-if="voice.active" :size="14" fill="currentColor" />
+          <Square v-if="micOn" :size="14" fill="currentColor" />
           <Mic v-else :size="18" />
         </button>
         <button

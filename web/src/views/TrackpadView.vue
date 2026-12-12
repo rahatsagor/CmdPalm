@@ -105,7 +105,7 @@ async function toggleTyping() {
       </div>
     </div>
 
-    <p v-if="micUsed && (micOn || voice.error)" class="truncate px-2 text-center text-[13px] text-muted" role="status">
+    <p v-if="micUsed && (micOn || voice.error)" class="px-2 text-center text-[13px]" :class="voice.error ? 'max-h-24 overflow-y-auto text-bad' : 'truncate text-muted'" role="status">
       {{ voice.error || (voice.starting ? 'Opening microphone…' : voice.partial || 'Listening…') }}
     </p>
 

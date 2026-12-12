@@ -368,8 +368,12 @@ Browsers allow the microphone only over an encrypted connection. Open
 **Settings → Phone Setup → Encrypted Connection** on the Mac, install the
 certificate on your phone as shown, then pair with the **Encrypted link**.
 Trackpad, keyboard, Deck and screen mirroring also work over HTTP. You can
-dictate with the microphone button on your phone's own keyboard over either
-connection.
+also use the microphone on your phone’s own keyboard over either connection.
+
+Tap the microphone on **Trackpad** to dictate directly into the active Mac
+window, or use it in the typing panel with **Live** off to review the text
+before sending. Tap the stop button to finish, even while the microphone is
+opening.
 
 Your Mac recognises the speech itself, so voice typing needs on-device
 recognition for your phone's language. If CmdPalm says it isn't available,
