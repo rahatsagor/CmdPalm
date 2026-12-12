@@ -210,6 +210,7 @@ defineExpose({ focus: () => field.value?.focus() })
         @pointerdown="down(key.code, $event)"
         @pointerup="up"
         @pointercancel="up"
+        @lostpointercapture.self="up"
         @click="onClick(key.code, $event)"
         @keydown.enter.prevent="tapToolbarKey(key.code)"
         @keydown.space.prevent="tapToolbarKey(key.code)"

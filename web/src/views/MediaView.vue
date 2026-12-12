@@ -47,6 +47,8 @@ const local = ref(state.volume?.value ?? 0.5)
 watch(
   () => state.volume?.value,
   (value) => {
+    // The slider replaces these buttons; a held one won't see the lift.
+    if (value !== undefined && (held.value === 'volumeUp' || held.value === 'volumeDown')) letGo()
     if (!dragging.value && value !== undefined) local.value = value
   },
 )
@@ -115,6 +117,7 @@ const extra = [
           @pointerdown="down(item.key, $event)"
           @pointerup="up(item.key, $event)"
           @pointercancel="up(item.key, $event)"
+          @lostpointercapture.self="up(item.key, $event)"
           @click="activate(item.key, $event)"
         >
           <span v-if="!item.icon" class="flex items-center">
@@ -161,6 +164,7 @@ const extra = [
               @pointerdown="down(key, $event)"
               @pointerup="up(key, $event)"
               @pointercancel="up(key, $event)"
+              @lostpointercapture.self="up(key, $event)"
               @click="activate(key, $event)"
             >
               {{ key === 'volumeUp' ? '+' : '−' }}
@@ -181,6 +185,7 @@ const extra = [
           @pointerdown="down(item.key, $event)"
           @pointerup="up(item.key, $event)"
           @pointercancel="up(item.key, $event)"
+          @lostpointercapture.self="up(item.key, $event)"
           @click="activate(item.key, $event)"
         >
           <component :is="item.icon" :size="19" class="shrink-0 text-muted" />

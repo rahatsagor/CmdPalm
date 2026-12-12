@@ -59,6 +59,7 @@ function onClick(event: MouseEvent) {
     @pointerdown="down"
     @pointerup="up($event, false)"
     @pointercancel="up($event, true)"
+    @lostpointercapture.self="up($event, true)"
     @click="onClick"
     @keydown.enter.prevent="activate"
     @keydown.space.prevent="activate"

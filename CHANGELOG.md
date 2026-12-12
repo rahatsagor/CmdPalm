@@ -37,6 +37,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Link Deck pages to Mac apps and turn on **Follow active app** to show the right shortcuts automatically. Pin a page to keep it in view, or add a starter page for Keynote or VS Code.
 - Deck stops following Mac apps in the background or while control is paused. Following also resumes if another device removes the page you were editing.
 - Dragging Deck pages and custom keyboard tabs on a touchscreen no longer cancels the reorder as soon as you move your finger.
+- Interrupted touches release mouse buttons, keys and media controls without leaving a modifier on. Volume buttons stop repeating if the Mac switches to a volume slider.
 - The phone app loads faster on slow connections because the Mac sends its
   compressed files when the browser accepts them.
 - When a browser or proxy checks several cached versions of a phone app file,

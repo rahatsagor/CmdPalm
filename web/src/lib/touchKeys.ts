@@ -76,6 +76,11 @@ export function useTouchKeys(root: Ref<HTMLElement | undefined>, handlers: Touch
   }
   const onUp = (event: PointerEvent) => finish(event, false)
   const onCancel = (event: PointerEvent) => finish(event, true)
+  const onLostCapture = (event: PointerEvent) => {
+    // Losing the keyboard's capture is not a tap. A key handing its
+    // implicit touch capture to the keyboard is not a release at all.
+    if (event.target === event.currentTarget) onCancel(event)
+  }
   const onTouchStart = (event: TouchEvent) => {
     if (enabled() && event.cancelable && !needsClick(event, true)) event.preventDefault()
   }
@@ -87,7 +92,7 @@ export function useTouchKeys(root: Ref<HTMLElement | undefined>, handlers: Touch
     el.addEventListener('pointerdown', onDown)
     el.addEventListener('pointerup', onUp)
     el.addEventListener('pointercancel', onCancel)
-    el.addEventListener('lostpointercapture', onUp)
+    el.addEventListener('lostpointercapture', onLostCapture)
     el.addEventListener('touchstart', onTouchStart, { passive: false })
     el.addEventListener('contextmenu', onContextMenu)
     observer = new ResizeObserver(() => (rects = null))

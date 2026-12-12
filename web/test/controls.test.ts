@@ -78,6 +78,49 @@ describe('controls used without touch', () => {
     ])
   })
 
+  it('releases only the interrupted mouse button and ignores a late lift after reconnect', async () => {
+    const socket = connect()
+    const { default: ClickBar } = await import('../src/components/ClickBar.vue')
+    const view = mount(ClickBar, { attachTo: document.body })
+    const left = view.get('[aria-label="left mouse button"]')
+    const right = view.get('[aria-label="right mouse button"]')
+    await left.trigger('pointerdown', { pointerId: 1 })
+    await right.trigger('pointerdown', { pointerId: 2 })
+    await left.trigger('lostpointercapture', { pointerId: 1 })
+    await left.trigger('pointerup', { pointerId: 1 })
+    expect(socket.sent.filter(m => m.t === 'button')).toEqual([
+      { t: 'button', button: 'left', op: 'down', mods: 0 },
+      { t: 'button', button: 'right', op: 'down', mods: 0 },
+      { t: 'button', button: 'left', op: 'up' },
+    ])
+    socket.drop()
+    await Promise.resolve()
+    const next = connect()
+    await right.trigger('pointerdown', { pointerId: 3 })
+    await right.trigger('lostpointercapture', { pointerId: 2 })
+    expect(next.sent.filter(m => m.t === 'button')).toMatchObject([{ button: 'right', op: 'down' }])
+    await right.trigger('lostpointercapture', { pointerId: 3 })
+    expect(next.sent.filter(m => m.t === 'button')).toMatchObject([{ op: 'down' }, { op: 'up' }])
+  })
+
+  it('does not latch an interrupted modifier or leave a toolbar key held', async () => {
+    const socket = connect()
+    const { default: Composer } = await import('../src/components/Composer.vue')
+    const { modifiers } = await import('../src/lib/input')
+    const { Key } = await import('../src/lib/keys')
+    const view = mount(Composer, { attachTo: document.body })
+    const command = view.get('[aria-label="Command"]')
+    await command.trigger('pointerdown', { pointerId: 1 })
+    await command.trigger('lostpointercapture', { pointerId: 1 })
+    expect(modifiers.active).toBe(0)
+    const arrow = view.get('[aria-label="Right"]')
+    await arrow.trigger('pointerdown', { pointerId: 2 })
+    await arrow.trigger('lostpointercapture', { pointerId: 2 })
+    expect(socket.sent.filter(m => m.t === 'key')).toMatchObject([
+      { code: Key.Right, down: true, mods: 0 }, { code: Key.Right, down: false },
+    ])
+  })
+
   it('latch a modifier key like a tap', async () => {
     connect()
     const { default: ModKey } = await import('../src/components/ModKey.vue')

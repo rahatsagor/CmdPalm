@@ -66,6 +66,23 @@ describe('MediaView', () => {
     view.unmount()
   })
 
+  it('ends seeking on capture loss and stops repeating volume when the slider appears', async () => {
+    const { socket, view } = await mediaView()
+    const rewind = view.get('button[aria-label="Rewind"]').element
+    pointer(rewind, 'pointerdown', 1)
+    pointer(rewind, 'lostpointercapture', 1)
+    expect(mediaSent(socket)).toEqual(['rewind down', 'rewind up'])
+    pointer(rewind, 'pointerup', 1)
+    const louder = view.get('button[aria-label="Volume up"]').element
+    pointer(louder, 'pointerdown', 2)
+    socket.receive({ t: 'volume', value: 0.5, muted: false })
+    await nextTick()
+    expect(louder.isConnected).toBe(false)
+    vi.advanceTimersByTime(900)
+    expect(mediaSent(socket)).toEqual(['rewind down', 'rewind up', 'volumeUp click'])
+    view.unmount()
+  })
+
   it('stops repeating media keys when control is paused on the Mac', async () => {
     const { socket, view } = await mediaView()
     const brighter = view.find('button[aria-label="Display brightness up"]').element

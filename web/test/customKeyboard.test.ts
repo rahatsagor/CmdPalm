@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import CustomKeyboard from '../src/components/CustomKeyboard.vue'
 import { actionProblem } from '../src/lib/deck'
 import type { CustomKeyboard as Board } from '../src/lib/customKeyboards'
+import { Mod } from '../src/lib/protocol'
 
 const board: Board = {
   id: 'b',
@@ -21,6 +22,19 @@ function click(el: Element): MouseEvent {
 }
 
 describe('CustomKeyboard', () => {
+  it('only cancels a modifier when the keyboard itself loses capture', async () => {
+    const modifier: Board = { ...board, keys: [{ ...board.keys[0]!, action: { kind: 'mod', mod: Mod.Shift } }] }
+    const view = mount(CustomKeyboard, { props: { board: modifier, editing: false }, attachTo: document.body })
+    const key = view.get('.key')
+    await key.trigger('pointerdown', { pointerId: 1, pointerType: 'touch' })
+    await key.trigger('lostpointercapture', { pointerId: 1 })
+    expect(key.classes()).toContain('is-down')
+    await view.get('label').trigger('lostpointercapture', { pointerId: 1 })
+    expect(key.classes()).not.toContain('is-down')
+    expect(key.classes()).not.toContain('is-latched')
+    view.unmount()
+  })
+
   // A click on a label is passed on to its first control, the "Add key here"
   // button, which would turn a tap on a key into adding a new one.
   it('keeps taps on keys and gaps from reaching the add button while editing', () => {
