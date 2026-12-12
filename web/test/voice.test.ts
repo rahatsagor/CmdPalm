@@ -180,6 +180,28 @@ describe('voice typing', () => {
     expect(heard).toEqual(['before and after'])
   })
 
+  it.each(['leave', 'hide', 'pause'])('does not type a late result from the typing panel after %s', async (reason) => {
+    const socket = connected()
+    const { default: Composer } = await import('../src/components/Composer.vue')
+    const view = mount(Composer)
+    await view.get('button[aria-label="Dictate"]').trigger('click')
+    microphone.shift()!(fakeStream())
+    await flushPromises()
+    const id = socket.sent.find(message => message.t === 'voiceStart')!.id
+    if (reason === 'leave') view.unmount()
+    else if (reason === 'pause') socket.receive({ t: 'paused', paused: true })
+    else {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+    await flushPromises()
+    socket.receive({ t: 'voice', id, state: 'stopped', text: 'late phrase', final: true })
+    expect(socket.sent.filter(m => m.t === 'edit' || m.t === 'text')).toEqual([])
+    expect(socket.sent.filter(m => m.t === 'voiceStop')).toEqual([{ t: 'voiceStop', id, cancel: true }])
+    if (reason !== 'leave') view.unmount()
+  })
+
   it("keeps a new dictation when the Mac's stop for the previous one arrives late", async () => {
     const socket = connected()
     const heard: string[] = []

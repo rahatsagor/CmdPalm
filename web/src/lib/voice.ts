@@ -69,7 +69,7 @@ watch(
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') void stopVoice()
+    if (document.visibilityState === 'hidden') void stopVoice(true)
   })
 }
 
@@ -174,7 +174,7 @@ export async function stopVoice(cancel = false, notifyMac = true) {
       dictations.clear()
       voice.partial = ''
       cancelFinishing?.()
-      if (notifyMac) send({ t: 'voiceStop', cancel: true, ...(lastStoppedId !== null ? { id: lastStoppedId } : {}) })
+      if (notifyMac && lastStoppedId !== null) send({ t: 'voiceStop', cancel: true, id: lastStoppedId })
       lastStoppedId = null
     }
     return finishing

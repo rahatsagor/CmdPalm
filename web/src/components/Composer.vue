@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLe
 import { computed, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import { onMessage, state } from '@/lib/connection'
 import { haptic, holdPointer, keyHaptic } from '@/lib/haptics'
-import { useHeldPointers } from '@/lib/heldPointers'
+import { onPageHidden, useHeldPointers } from '@/lib/heldPointers'
 import { edit, keyDown, keyUp, modifiers, pasteText, tap, tapChar, typeText } from '@/lib/input'
 import { Key } from '@/lib/keys'
 import { settings } from '@/lib/settings'
@@ -125,12 +125,15 @@ function onBlur() {
 
 const voiceOk = computed(() => state.features.voice && voiceSupported())
 const micOn = computed(() => voice.active || voice.starting)
+let usedMic = false
+let pasteRequest = 0
 
 async function toggleVoice() {
   if (micOn.value) {
     await stopVoice()
     return
   }
+  usedMic = true
   haptic('medium')
   await startVoice((phrase) => {
     const spaced = text.value && !/\s$/.test(text.value) ? ` ${phrase}` : phrase
@@ -139,22 +142,30 @@ async function toggleVoice() {
   })
 }
 
-// Also cancels a start still waiting for the microphone.
-const endVoice = () => void stopVoice()
-// Views stay alive when switching tabs; the microphone must not.
-onDeactivated(endVoice)
-onBeforeUnmount(endVoice)
+// A delayed result belongs to this typing session, not whichever Mac
+// window is in front when a permission prompt or transcription finishes.
+function cancelPending() {
+  pasteRequest++
+  if (usedMic) {
+    usedMic = false
+    void stopVoice(true)
+  }
+}
+onDeactivated(cancelPending)
+onBeforeUnmount(cancelPending)
+onPageHidden(cancelPending)
 
 // Browsers only offer the clipboard on secure (HTTPS) pages.
 const canPaste = typeof navigator.clipboard?.readText === 'function'
 
 function pasteFromPhone() {
+  const request = ++pasteRequest
   navigator.clipboard
     .readText()
     .then((value) => {
-      if (value && pasteText(value) && live.value) reset()
+      if (request === pasteRequest && value && pasteText(value) && live.value) reset()
     })
-    .catch(() => field.value?.focus())
+    .catch(() => { if (request === pasteRequest) field.value?.focus() })
 }
 
 const arrows = [

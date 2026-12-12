@@ -249,6 +249,25 @@ describe('controls used without touch', () => {
     expect(socket.sent.filter((m) => m.t === 'tap')).toEqual([])
     expect(socket.sent.filter((m) => m.t === 'text')).toEqual([{ t: 'text', text: 'q', mode: 'paste' }])
   })
+
+  it.each(['leave', 'pause', 'disconnect'])('drops a pending clipboard read after %s', async (reason) => {
+    const socket = connect()
+    let finish!: (text: string) => void
+    const readText = () => new Promise<string>(resolve => { finish = resolve })
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { readText } })
+    const { default: Composer } = await import('../src/components/Composer.vue')
+    const view = mount(Composer)
+    await view.get('[aria-label="Paste the phone clipboard on the Mac"]').trigger('click')
+    if (reason === 'leave') view.unmount()
+    else if (reason === 'pause') socket.receive({ t: 'paused', paused: true })
+    else socket.drop()
+    await Promise.resolve()
+    if (reason === 'pause') socket.receive({ t: 'paused', paused: false })
+    if (reason === 'disconnect') connect()
+    finish('late paste')
+    await Promise.resolve()
+    expect(FakeSocket.all.flatMap(s => s.sent).filter(m => m.t === 'text')).toEqual([])
+  })
 })
 
 describe('forgetting a Mac', () => {
