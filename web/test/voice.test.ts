@@ -79,6 +79,32 @@ describe('voice typing', () => {
     expect(socket.sent).toContainEqual({ t: 'voiceStop', id, cancel: true })
   })
 
+  it('releases the Trackpad microphone when fullscreen covers its Stop button', async () => {
+    vi.stubGlobal('location', new URL('https://studio.local'))
+    const socket = connected()
+    const { default: TrackpadView } = await import('../src/views/TrackpadView.vue')
+    const { default: DisplayView } = await import('../src/views/DisplayView.vue')
+    const { screen } = await import('../src/lib/screen')
+    const pad = mount(TrackpadView)
+    const card = mount(DisplayView, { props: { floating: true } })
+    const stop = vi.fn()
+    try {
+      screen.status = 'live'
+      await pad.get('button[aria-label="Dictate"]').trigger('click')
+      microphone.shift()!({ getTracks: () => [{ stop, addEventListener: vi.fn() }] } as unknown as MediaStream)
+      await flushPromises()
+      const id = socket.sent.find(m => m.t === 'voiceStart')!.id
+      await card.get('button[aria-label="Fullscreen display"]').trigger('click')
+      expect(stop).toHaveBeenCalledOnce()
+      expect(socket.sent).toContainEqual({ t: 'voiceStop', id, cancel: true })
+      socket.receive({ t: 'voice', id, state: 'stopped', text: 'late phrase', final: true })
+      expect(socket.sent.some(m => m.t === 'text')).toBe(false)
+    } finally {
+      card.unmount()
+      pad.unmount()
+    }
+  })
+
   it('ignores an old dictation stop after the next microphone is fully running', async () => {
     const socket = connected()
     const previous: string[] = []

@@ -1,7 +1,7 @@
 // Running as a home screen app, full screen, or in a browser tab, and how to
 // get out of the tab on each platform.
 
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { deviceModel } from './device'
 
 interface InstallPrompt extends Event {
@@ -10,6 +10,10 @@ interface InstallPrompt extends Event {
 }
 
 const standaloneQuery = typeof matchMedia === 'function' ? matchMedia('(display-mode: standalone), (display-mode: fullscreen)') : null
+
+// The Mac picture covers the controls even on phones without browser
+// fullscreen. Putting the whole remote in fullscreen doesn't hide them.
+export const viewerFullscreen = ref(false)
 
 export const display = reactive({
   standalone: standaloneQuery?.matches === true || (navigator as Navigator & { standalone?: boolean }).standalone === true,

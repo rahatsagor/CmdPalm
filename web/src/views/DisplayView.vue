@@ -7,6 +7,7 @@ import Segmented from '@/components/Segmented.vue'
 import Sheet from '@/components/Sheet.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { notify, state as connection } from '@/lib/connection'
+import { viewerFullscreen as fullView } from '@/lib/display'
 import { releaseAll } from '@/lib/input'
 import { layout } from '@/lib/layout'
 import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing, tapDisplay } from '@/lib/screen'
@@ -23,7 +24,6 @@ const body = ref<HTMLElement>()
 const preview = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 const options = ref(false)
-const fullView = ref(false)
 const floatingCard = computed(() => props.floating && !fullView.value)
 const size = reactive({ width: 0, height: 0 })
 const zoom = ref(1)

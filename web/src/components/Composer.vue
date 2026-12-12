@@ -2,6 +2,7 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLeft, Delete, Eraser, Mic, Send, Square } from '@lucide/vue'
 import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import { state } from '@/lib/connection'
+import { viewerFullscreen } from '@/lib/display'
 import { haptic, holdPointer, keyHaptic } from '@/lib/haptics'
 import { onPageHidden, useHeldPointers } from '@/lib/heldPointers'
 import { edit, keyDown, keyUp, modifiers, pasteText, tap, tapChar, typeText } from '@/lib/input'
@@ -20,7 +21,7 @@ const text = ref('')
 let sent = ''
 let composing: false | 'active' | 'interrupted' = false
 
-const canType = computed(() => state.status === 'connected' && !state.paused && state.features.permission)
+const canType = computed(() => state.status === 'connected' && !state.paused && state.features.permission && !viewerFullscreen.value)
 const reviewDraft = ref(false)
 const live = computed(() => settings.liveTyping && !reviewDraft.value)
 // Long sessions would make every diff slower and Delete key bursts larger.

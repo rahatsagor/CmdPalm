@@ -212,6 +212,27 @@ describe('floating display', () => {
     expect(settings.tab).toBe('keyboard')
   })
 
+  it('drops a pending paste and resets live editing when fullscreen covers the typing panel', async () => {
+    let complete!: (text: string) => void
+    const readText = () => new Promise<string>(resolve => { complete = resolve })
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { readText } })
+    const { app, settings, socket } = await pinDisplay()
+    settings.tab = 'trackpad'
+    await nextTick()
+    await app.get('button[aria-label="Type on the Mac"]').trigger('click')
+    const field = app.get('textarea')
+    await field.setValue('first window')
+    await app.get('[aria-label="Paste the phone clipboard on the Mac"]').trigger('click')
+    await app.get('button[aria-label="Fullscreen display"]').trigger('click')
+    await button(app, 'Exit').trigger('click')
+    complete('late paste')
+    await flushPromises()
+    expect(socket.sent.some(m => m.t === 'text')).toBe(false)
+    expect(field.element.value).toBe('')
+    await field.setValue('new window')
+    expect(socket.sent.filter(m => m.t === 'edit').at(-1)).toEqual({ t: 'edit', delete: 0, insert: 'new window' })
+  })
+
   it('moves within the phone controls and distinguishes a drag from a tap', async () => {
     const { app, DisplayView, media, settings, socket } = await pinDisplay()
     settings.tab = 'trackpad'

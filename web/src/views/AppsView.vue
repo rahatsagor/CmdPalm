@@ -8,6 +8,7 @@ import { isOpen, loadApps, markQuitting } from '@/lib/apps'
 import { moveWindow, notify, onMessage, send, state } from '@/lib/connection'
 import { addTileToCurrentPage, newTile } from '@/lib/deck'
 import { haptic } from '@/lib/haptics'
+import { onPageHidden } from '@/lib/heldPointers'
 import type { AppEntry, AppOp, DisplayInfo } from '@/lib/protocol'
 import { settings } from '@/lib/settings'
 
@@ -138,6 +139,7 @@ function onUp() {
 }
 // A hold that outlives the tab would open the menu over another tab.
 function leave() { onUp(); closeMenu() }
+onPageHidden(onUp)
 onDeactivated(leave)
 onBeforeUnmount(() => { leave(); offDestinations() })
 function onClick(app: AppEntry, event: MouseEvent) {

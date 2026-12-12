@@ -10,6 +10,7 @@ import TileFace from '@/components/TileFace.vue'
 import { notify, onMessage, runAction, send, state } from '@/lib/connection'
 import { LIMITS, STARTER_PAGES, clone, deckHistory, makeStarterPage, newId, newPage, newTile, pageForApp, redoDeck, saveDeck, undoDeck } from '@/lib/deck'
 import { REFERENCE_WIDTH, deckColumns, tileWidth } from '@/lib/deckGrid'
+import { viewerFullscreen } from '@/lib/display'
 import { haptic } from '@/lib/haptics'
 import { onPageHidden } from '@/lib/heldPointers'
 import type { Deck, DeckPage, Tile } from '@/lib/protocol'
@@ -33,7 +34,7 @@ const visible = ref(false)
 const foreground = ref(document.visibilityState !== 'hidden')
 const activeApp = ref<string | null>(null)
 const followEnabled = computed(() => settings.deckFollowApp && state.features.activeApp)
-const trackingApp = computed(() => !!followEnabled.value && visible.value && foreground.value
+const trackingApp = computed(() => !!followEnabled.value && visible.value && foreground.value && !viewerFullscreen.value
   && !settings.deckPinned && !state.paused && state.status === 'connected')
 const matchedPage = computed(() => trackingApp.value && activeApp.value ? pageForApp(pages.value, activeApp.value)?.id : undefined)
 const pendingPage = ref<string>()

@@ -104,8 +104,9 @@ describe('scroll strip', () => {
     fire('pointerdown', 300)
     fire('pointermove', 480)
     await settle(100)
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     document.dispatchEvent(new Event('visibilitychange'))
+    visibility.mockRestore()
     await settle()
     const stopped = scrolls(socket).length
     expect(scrolls(socket).at(-1)!.phase).toBe(ScrollPhase.Cancelled)

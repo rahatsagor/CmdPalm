@@ -100,6 +100,7 @@ over WebRTC; HTTPS also protects the browser page, controls and pairing. Pin
 the preview to keep it visible on other CmdPalm tabs. Drag the picture or tap
 the grip to switch corners. Tap the picture to return to Display, or tap the
 fullscreen button for a closer look. **Exit** takes you back to your other tab.
+Going fullscreen cancels dictation, so tap Stop first to keep the final words.
 Closing the preview stops sharing. Backgrounding the phone app or pausing, locking or sleeping
 the Mac ends viewing. Audio continues to play on the Mac.
 

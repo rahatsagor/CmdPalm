@@ -1,12 +1,13 @@
 import { onBeforeUnmount, onDeactivated, watch } from 'vue'
 import { state } from './connection'
+import { viewerFullscreen } from './display'
 
-/** Runs `fn` when the page is hidden or control is paused on the Mac. */
+/** Stop interactions when controls are hidden, covered by the viewer or unavailable. */
 export function onPageHidden(fn: () => void) {
   watch(
-    () => [state.status, state.paused] as const,
-    ([status, paused]) => {
-      if (status !== 'connected' || paused) fn()
+    [() => state.status, () => state.paused, viewerFullscreen],
+    ([status, paused, covered]) => {
+      if (status !== 'connected' || paused || covered) fn()
     },
   )
   if (typeof document === 'undefined') return
