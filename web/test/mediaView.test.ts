@@ -100,6 +100,45 @@ describe('MediaView', () => {
     view.unmount()
   })
 
+  it('keeps the final slider position over a delayed echo and never unmutes after Mute', async () => {
+    const { socket, view } = await mediaView()
+    socket.receive({ t: 'volume', value: 0.25, muted: false })
+    await nextTick()
+    const slider = view.get('input[aria-label="Volume"]')
+    await slider.setValue('0.4')
+    await slider.setValue('0.7')
+    socket.receive({ t: 'volume', value: 0.4, muted: false })
+    await vi.advanceTimersByTimeAsync(80)
+    const updates = () => socket.sent.filter(m => m.t === 'volume')
+    expect(updates().at(-1)).toMatchObject({ value: 0.7, muted: false })
+
+    await slider.setValue('0.5')
+    await slider.setValue('0.45')
+    await view.get('button[aria-label="Mute"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(updates().at(-1)).toMatchObject({ value: 0.45, muted: true })
+    view.unmount()
+  })
+
+  it.each(['pause', 'volumeUnavailable'])('drops pending volume changes on %s', async (reason) => {
+    const { socket, view } = await mediaView()
+    socket.receive({ t: 'volume', value: 0.25, muted: false })
+    await nextTick()
+    const slider = view.get('input[aria-label="Volume"]')
+    await slider.setValue('0.4')
+    await slider.setValue('0.7')
+    const updates = () => socket.sent.filter(m => m.t === 'volume')
+    const sent = updates().length
+    socket.receive(reason === 'pause' ? { t: 'paused', paused: true } : { t: 'volumeUnavailable' })
+    await nextTick()
+    socket.receive({ t: 'paused', paused: false })
+    socket.receive({ t: 'volume', value: 0.3, muted: true })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(updates()).toHaveLength(sent)
+    expect(view.get<HTMLInputElement>('input[aria-label="Volume"]').element.value).toBe('0.3')
+    view.unmount()
+  })
+
   it('leaves Tab, Shift+Tab and button activation to the browser and forwards modified Tab', async () => {
     const { socket, view } = await mediaView()
     const { installHardwareKeyboard } = await import('../src/lib/hardware')

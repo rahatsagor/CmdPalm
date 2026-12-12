@@ -44,43 +44,57 @@ function activate(key: MediaKey, event: MouseEvent) {
 // The slider shows our own value while dragging, then follows the Mac.
 const dragging = ref(false)
 const local = ref(state.volume?.value ?? 0.5)
+let sendTimer: ReturnType<typeof setTimeout> | undefined
+let lastSent = -Infinity
+
+function cancelVolume() {
+  clearTimeout(sendTimer)
+  sendTimer = undefined
+  dragging.value = false
+  if (state.volume) local.value = state.volume.value
+}
+
 watch(
   () => state.volume?.value,
   (value) => {
+    if (value === undefined) return cancelVolume()
     // The slider replaces these buttons; a held one won't see the lift.
-    if (value !== undefined && (held.value === 'volumeUp' || held.value === 'volumeDown')) letGo()
-    if (!dragging.value && value !== undefined) local.value = value
+    if (held.value === 'volumeUp' || held.value === 'volumeDown') letGo()
+    // An echo of an earlier step must not replace the final unsent value.
+    if (!dragging.value && sendTimer === undefined) local.value = value
   },
 )
 
 // The finger may still be down when the tab changes; its lift never arrives.
 function letGoAll() {
   letGo()
-  dragging.value = false
+  cancelVolume()
 }
 onDeactivated(letGoAll)
 onBeforeUnmount(letGoAll)
 onPageHidden(letGoAll)
-let sendTimer: ReturnType<typeof setTimeout> | undefined
-let lastSent = 0
+
+function flushVolume(muted: boolean) {
+  clearTimeout(sendTimer)
+  sendTimer = undefined
+  lastSent = performance.now()
+  send({ t: 'volume', value: local.value, muted })
+}
+
 function setVolume(value: number) {
   local.value = value
-  const now = performance.now()
-  clearTimeout(sendTimer)
-  const flush = () => {
-    lastSent = performance.now()
-    send({ t: 'volume', value: local.value, muted: false })
-  }
-  if (now - lastSent > 60) flush()
-  else sendTimer = setTimeout(flush, 60)
+  if (sendTimer !== undefined) return
+  const wait = 60 - (performance.now() - lastSent)
+  if (wait <= 0) flushVolume(false)
+  else sendTimer = setTimeout(() => flushVolume(false), wait)
 }
-onBeforeUnmount(() => clearTimeout(sendTimer))
 
 const muted = computed(() => state.volume?.muted ?? false)
 const VolumeIcon = computed(() => (muted.value || local.value === 0 ? VolumeX : local.value < 0.5 ? Volume1 : Volume2))
 
 function toggleMute() {
-  send({ t: 'volume', muted: !muted.value })
+  if (sendTimer !== undefined) flushVolume(!muted.value)
+  else send({ t: 'volume', muted: !muted.value })
   haptic('light')
 }
 
@@ -151,7 +165,8 @@ const extra = [
             aria-label="Volume"
             @pointerdown="dragging = true"
             @pointerup="dragging = false"
-            @pointercancel="dragging = false"
+            @pointercancel="cancelVolume"
+            @lostpointercapture="dragging = false"
             @input="setVolume(Number(($event.target as HTMLInputElement).value))"
           />
           <div v-else class="flex flex-1 gap-2">
