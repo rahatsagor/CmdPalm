@@ -69,7 +69,8 @@ function move(event: PointerEvent) {
   if (!current.moved && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) > 7) {
     current.moved = true
     // Capture only once dragging starts, so a tap still clicks its tab.
-    // The strip stays in place when its tabs move in the DOM.
+    // The strip stays in place as tabs move. Ignore the tab's bubbling
+    // lostpointercapture when the strip takes over implicit touch capture.
     strip.value?.setPointerCapture(event.pointerId)
     haptic('light')
     frame = requestAnimationFrame(autoScroll)
@@ -143,7 +144,7 @@ onBeforeUnmount(() => finish(false))
     @pointermove="move"
     @pointerup="up($event, true)"
     @pointercancel="up($event, false)"
-    @lostpointercapture="up($event, false)"
+    @lostpointercapture.self="up($event, false)"
   >
     <button
       v-for="item in items"

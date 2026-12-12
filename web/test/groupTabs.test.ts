@@ -59,6 +59,24 @@ describe('editable group tabs', () => {
     expect(selected).toHaveBeenCalledWith('a')
   })
 
+  it('keeps dragging when touch capture transfers from a tab to the strip', async () => {
+    const { reordered, strip, tab } = groups()
+    pointer(tab('a'), 'pointerdown', 50)
+    pointer(tab('a'), 'pointermove', 75)
+    expect(strip.setPointerCapture).toHaveBeenCalledWith(1)
+    pointer(tab('a'), 'lostpointercapture', 75)
+    pointer(strip, 'pointermove', 280)
+    pointer(strip, 'pointerup', 280)
+    await nextTick()
+    expect(reordered).toHaveBeenCalledExactlyOnceWith(['b', 'c', 'a'])
+
+    pointer(tab('a'), 'pointerdown', 250)
+    pointer(tab('a'), 'pointermove', 50)
+    pointer(strip, 'lostpointercapture', 50)
+    pointer(strip, 'pointerup', 50)
+    expect(reordered).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves normal horizontal swipes alone outside edit mode', () => {
     const { tab, strip, reordered } = groups(false)
     pointer(tab('a'), 'pointerdown', 50)
