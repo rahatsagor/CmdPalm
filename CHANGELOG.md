@@ -33,7 +33,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - New Home Screen shortcuts use a short label based on the Mac’s name so you can tell your Macs apart.
 - Pin a live Display preview while using other tabs. Drag it or tap the grip to move it, tap the picture to open Display, or go fullscreen and return to the same tab.
 - Turn on **Tap display to click** in Display options to click directly on the live picture. Taps during a video interruption or resolution change are ignored.
-- Touch and hold an open app in Apps to move its front window to another display.
+- Touch and hold an open app in Apps to move its front window to another display. Refresh the list right there after connecting a monitor, or see what to do if the window can’t move.
 - Link Deck pages to Mac apps and turn on **Follow active app** to show the right shortcuts automatically. Pin a page to keep it in view, or add a starter page for Keynote or VS Code.
 - Deck stops following Mac apps in the background or while control is paused. Following also resumes if another device removes the page you were editing.
 - Dragging Deck pages and custom keyboard tabs on a touchscreen no longer cancels the reorder as soon as you move your finger.

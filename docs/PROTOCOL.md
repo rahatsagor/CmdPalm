@@ -94,7 +94,7 @@ On success the Mac sends `welcome`:
 | `host` | `{name, homeScreenName?, version, os}`. `homeScreenName` is the short install label. |
 | `sessionKey` | Short-lived key for `/api/icon`. |
 | `token` | Present after a new pairing with `remember: true`. Store it and use it for `token` auth. |
-| `features` | `{voice, shell, secure, permission, display, displayRequests, displayOriginal}`: voice typing available, shell commands allowed, connection is TLS, Mac has Accessibility permission, screen mirroring enabled globally, native screen-access requests supported, lossless HD text supported. Display fields are absent on older hosts. They do not themselves grant this device screen access. |
+| `features` | `{voice, shell, secure, permission}`: voice typing available, shell commands allowed, connection is TLS, Mac has Accessibility permission. Additional capabilities are listed below. |
 | `deck` | The current deck (see below). |
 | `deckRevision` | The revision of the current deck during this host run. Missing on older hosts. Send it with `deckSave` to avoid overwriting newer changes. |
 | `layout` | The Mac's keyboard layout, if known. |
@@ -103,7 +103,19 @@ On success the Mac sends `welcome`:
 | `paused` | Input is paused on the Mac. |
 | `settings` | `{settings, updatedAt}`: the settings this device saved with `settingsSave`, if the Mac has any (see [Phone settings](#phone-settings)). |
 
-Otherwise the Mac sends `denied` and closes the connection:
+Newer hosts also advertise these flags in `features`. Missing flags mean
+unsupported. None of them grants the device access to the screen.
+
+| Flag | Meaning |
+| --- | --- |
+| `display` | Screen mirroring is enabled globally. |
+| `displayRequests` | Devices may request native approval to view a display. |
+| `displayOriginal` | Lossless HD text is supported. |
+| `displayTap` | A viewer can send clicks on the live picture. Requires Accessibility. |
+| `windowMoves` | Apps can list destinations and move windows. Moving requires Accessibility, not screen mirroring. |
+| `activeApp` | Deck can subscribe to the front app's bundle ID. |
+
+If the connection is refused, the Mac sends `denied` and closes the connection:
 
 | `reason` | Meaning |
 | --- | --- |
@@ -216,6 +228,7 @@ can't read. Actions are the same objects deck buttons store, tagged by `kind`:
 | `apps` | `apps: [{id, name, running, active, hidden}]` | Answer to `apps`. |
 | `appsChanged` | | Apps launched, quit, hid or changed focus. Request `apps` again if the list is visible. |
 | `activeApp` | `appId: string or null` | Current front app's bundle ID on subscription, then each change until unsubscribed. |
+| `windowDisplays` | `id`, `displays`, `currentDisplayId?`, `message?` | Answer to `windowDisplays`. The current display may be unknown. A refresh uses a new ID; ignore answers to older requests. |
 | `deck` | `deck`, `revision` | The deck changed. Revisions are present on updated hosts. |
 | `deckSaved` | `id`, `ok`, `revision`, `message?` | Answer to a `deckSave` with a valid ID, after persistence succeeds or the save is refused, including an unreadable deck body. Keep the edit’s draft until this reply. |
 | `layout` | `layout` | The Mac's input source changed. |
@@ -227,7 +240,7 @@ can't read. Actions are the same objects deck buttons store, tagged by `kind`:
 | `notice` | `level`, `code`, `message` | Something the person should know, e.g. `secureInput` when a password field blocks typing. |
 | `clipboard` | `text` | Answer to `clipboardGet`. |
 | `voice` | `id?`, `state`, `text?`, `final`, `message?` | Voice typing: `listening`, `stopped`, `unavailable` or `error`. The ID identifies the dictation that produced this reply, including late final text. |
-| `actionResult` | `id?`, `ok`, `message?` | Answer to an `action` with an `id`, or a failed action without one. |
+| `actionResult` | `id?`, `ok`, `message?` | Answer to an `action` with an `id`, a `moveWindow`, or a failed action without an ID. |
 | `settingsList` | `devices: [{id, name, model, updatedAt}]` | Answer to `settingsList`: other paired devices with saved settings, newest first. |
 | `settings` | `settings`, `updatedAt`, optional `id` | Answer to `settingsCopy`: that device's saved settings, with the request ID echoed if supplied. |
 | `bye` | `reason`, `reconnect?` | The Mac is closing the connection, with a message to show. `reconnect: true` means the Mac stopped or restarted its server and the phone may reconnect with its token on its own; otherwise (disconnected or removed on the Mac, protocol errors) it waits for the person to reconnect. |

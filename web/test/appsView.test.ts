@@ -98,10 +98,10 @@ describe('AppsView long press', () => {
   })
 })
 
-it('lists only other displays and reports when a window has already moved there', async () => {
+async function openWindowPicker(permission = true) {
   const view = await mountApps()
   const socket = lastSocket()
-  socket.receive({ t: 'features', features: { ...welcome.features, windowMoves: true } })
+  socket.receive({ t: 'features', features: { ...welcome.features, windowMoves: true, permission } })
   socket.receive({ t: 'apps', apps: [{ ...closedApp, running: true }] })
   await nextTick()
   await view.get('button[aria-label="Notes, open"]').trigger('contextmenu')
@@ -109,7 +109,13 @@ it('lists only other displays and reports when a window has already moved there'
   const choose = (label: string) => Array.from(dialog().querySelectorAll('button')).find((button) => button.textContent?.trim() === label)!
   choose('Move window to display').click()
   await nextTick()
-  const request = socket.sent.find((message) => message.t === 'windowDisplays')!
+  const requests = () => socket.sent.filter(message => message.t === 'windowDisplays')
+  return { socket, dialog, choose, requests }
+}
+
+it('lists only other displays and reports when a window has already moved there', async () => {
+  const { socket, dialog, choose, requests } = await openWindowPicker()
+  const request = requests()[0]!
   expect(request.appId).toBe(closedApp.id)
   socket.receive({ t: 'windowDisplays', id: request.id, currentDisplayId: 'built-in', displays: [
     { id: 'built-in', name: 'Built-in', main: true },
@@ -131,4 +137,46 @@ it('lists only other displays and reports when a window has already moved there'
   await nextTick()
   await nextTick()
   expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('explains blocked moves and refreshes destinations when control returns', async () => {
+  const { socket, dialog, choose, requests } = await openWindowPicker(false)
+  expect(dialog().textContent).toContain('Accessibility')
+  expect(requests()).toHaveLength(0)
+  socket.receive({ t: 'features', features: { ...welcome.features, windowMoves: true } })
+  await nextTick()
+  expect(requests()).toHaveLength(1)
+  socket.receive({ t: 'paused', paused: true })
+  await nextTick()
+  expect(dialog().textContent).toContain('Resume control')
+  socket.receive({ t: 'paused', paused: false })
+  await nextTick()
+  expect(requests()).toHaveLength(2)
+
+  const displays = [{ id: 'tv', name: 'TV' }, { id: 'desk', name: 'Desk' }]
+  socket.receive({ t: 'windowDisplays', id: requests()[1]!.id, currentDisplayId: 'tv', displays })
+  socket.receive({ t: 'windowDisplays', id: requests()[0]!.id, currentDisplayId: 'desk', displays })
+  await nextTick()
+  expect(choose('TV')).toBeUndefined()
+  expect(choose('Desk')).toBeDefined()
+  socket.receive({ t: 'apps', apps: [closedApp] })
+  await nextTick()
+  expect(dialog().textContent).toContain('Open the app')
+  expect(choose('Desk')).toBeUndefined()
+  expect(socket.sent.some(message => message.t === 'moveWindow')).toBe(false)
+})
+
+it('retries a missing window display list without reopening the app menu', async () => {
+  const { socket, dialog, requests } = await openWindowPicker()
+  const refresh = () => dialog().querySelector<HTMLButtonElement>('[aria-label="Refresh displays"]')!
+  expect(refresh().disabled).toBe(true)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(dialog().textContent).toContain('Tap Refresh')
+  refresh().click()
+  await nextTick()
+  expect(requests()).toHaveLength(2)
+  socket.receive({ t: 'windowDisplays', id: requests()[1]!.id, displays: [] })
+  await nextTick()
+  expect(dialog().textContent).toContain('Connect another display')
+  expect(refresh().disabled).toBe(false)
 })
