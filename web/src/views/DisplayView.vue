@@ -6,8 +6,9 @@ import ScrollRail from '@/components/ScrollRail.vue'
 import Segmented from '@/components/Segmented.vue'
 import Sheet from '@/components/Sheet.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
-import { state as connection } from '@/lib/connection'
+import { notify, state as connection } from '@/lib/connection'
 import { releaseAll } from '@/lib/input'
+import { layout } from '@/lib/layout'
 import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing, tapDisplay } from '@/lib/screen'
 import { settings } from '@/lib/settings'
 import KeyboardView from './KeyboardView.vue'
@@ -23,6 +24,7 @@ const preview = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 const options = ref(false)
 const fullView = ref(false)
+const floatingCard = computed(() => props.floating && !fullView.value)
 const size = reactive({ width: 0, height: 0 })
 const zoom = ref(1)
 const pan = reactive({ x: 0, y: 0 })
@@ -42,22 +44,28 @@ const FLOAT_STEP = 32
 const floatPosition = ref<Point>({ x: 1, y: 1 })
 let floatDrag: { id: number; pointer: Point; origin: Point; travel: Point; moved: boolean } | undefined
 let skipFloatClick = false
+// Keep the trackpad's click and dictation buttons reachable in both orientations.
+const floatInset = computed(() => {
+  if (settings.tab !== 'trackpad') return { x: 0, y: 0 }
+  return layout.compact ? { x: settings.clickButtons ? 104 : 64, y: 0 } : { x: 0, y: 64 }
+})
 const floatStyle = computed(() => {
   const { x, y } = floatPosition.value
-  const available = `calc(100% - ${FLOAT_GUTTER * 2}px)`
+  const width = `calc(100% - ${FLOAT_GUTTER * 2 + floatInset.value.x}px)`
+  const height = `calc(100% - ${FLOAT_GUTTER * 2 + floatInset.value.y}px)`
   // Anchor to a fraction of the available space so rotation keeps the preview in bounds.
   return {
-    left: `calc(${FLOAT_GUTTER}px + ${available} * ${x})`,
-    top: `calc(${FLOAT_GUTTER}px + ${available} * ${y})`,
+    left: `calc(${FLOAT_GUTTER}px + ${width} * ${x})`,
+    top: `calc(${FLOAT_GUTTER}px + ${height} * ${y})`,
     transform: `translate(${-100 * x}%, ${-100 * y}%)`,
-    maxWidth: available,
-    maxHeight: available,
+    maxWidth: width,
+    maxHeight: height,
   }
 })
 
 const streaming = computed(() => screen.status === 'connecting' || screen.status === 'live')
 const live = computed(() => screen.status === 'live')
-const directTap = computed(() => !props.floating && !options.value && settings.displayTapToClick && connection.features.displayTap && connection.features.permission)
+const directTap = computed(() => !floatingCard.value && !options.value && !screen.message && settings.displayTapToClick && connection.features.displayTap && connection.features.permission)
 const wide = computed(() => size.width >= 640 && size.width > size.height * 1.3)
 const display = computed(selectedDisplay)
 const previewLength = computed(() => {
@@ -142,10 +150,14 @@ function leaveFullscreen(restoreFocus = true) {
   for (const [element, previous] of outsideFullscreen) restoreInert(element, previous)
   outsideFullscreen.clear()
   if (document.fullscreenElement === displayArea.value) void document.exitFullscreen().catch(() => {})
-  if (wasFull && restoreFocus && fullscreenOpener?.isConnected) fullscreenOpener.focus({ preventScroll: true })
+  const opener = fullscreenOpener
+  if (wasFull && restoreFocus && opener) {
+    // The card's controls are hidden until Vue restores the small preview.
+    void nextTick(() => { if (!fullView.value && opener.isConnected) opener.focus({ preventScroll: true }) })
+  }
   fullscreenOpener = null
 }
-function fullscreenChanged() { if (!document.fullscreenElement) leaveFullscreen() }
+function fullscreenChanged() { if (document.fullscreenElement !== displayArea.value) leaveFullscreen() }
 function fullscreenKeys(event: KeyboardEvent) {
   if (!fullView.value) return
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leaveFullscreen() }
@@ -179,28 +191,26 @@ onBeforeUnmount(() => {
   removeEventListener('keydown', fullscreenKeys, true)
 })
 
-function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; pointers.clear(); gesture = undefined; tap = undefined }
+function resetGesture() { pointers.clear(); gesture = undefined; tap = undefined }
+function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; resetGesture() }
 watch(() => [settings.displayId, settings.displayQuality], () => { stopViewing(); resetZoom() }, { flush: 'sync' })
 watch(() => screen.status, (status) => {
   if (status !== 'live') resetZoom()
   if (!streaming.value) {
     leaveFullscreen()
+    if (props.floating && screen.message && connection.status === 'connected' && !connection.paused && document.visibilityState === 'visible') {
+      notify(screen.message, 'warning', 'display')
+    }
     if (props.pinned) emit('update:pinned', false)
   }
 })
-watch(() => props.floating, (floating) => {
+watch(() => props.floating, () => { options.value = false; leaveFullscreen(false) })
+watch([floatingCard, fullView], () => {
   floatDrag = undefined
   skipFloatClick = false
-  if (floating) {
-    options.value = false
-    leaveFullscreen(false)
-    pointers.clear()
-    gesture = undefined
-    tap = undefined
-  }
+  resetGesture()
   void nextTick(clampPan)
 })
-watch(fullView, () => { void nextTick(clampPan) })
 watch(() => [settings.displayControls, settings.displaySplit], () => { void nextTick(clampPan) })
 
 function floatTravel(): Point {
@@ -208,8 +218,8 @@ function floatTravel(): Point {
   const parent = element?.offsetParent
   if (!element || !(parent instanceof HTMLElement)) return { x: 0, y: 0 }
   return {
-    x: Math.max(0, parent.clientWidth - element.offsetWidth - FLOAT_GUTTER * 2),
-    y: Math.max(0, parent.clientHeight - element.offsetHeight - FLOAT_GUTTER * 2),
+    x: Math.max(0, parent.clientWidth - element.offsetWidth - FLOAT_GUTTER * 2 - floatInset.value.x),
+    y: Math.max(0, parent.clientHeight - element.offsetHeight - FLOAT_GUTTER * 2 - floatInset.value.y),
   }
 }
 
@@ -231,7 +241,8 @@ function grabFloatingPreview(event: PointerEvent) {
     travel: floatTravel(),
     moved: false,
   }
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  // Touch already has implicit capture. Keep the native tap on its own button.
+  if (event.pointerType === 'mouse') (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
 }
 
 function dragFloatingPreview(event: PointerEvent) {
@@ -250,10 +261,18 @@ function releaseFloatingPreview(event: PointerEvent) {
   floatDrag = undefined
 }
 
-function expandFloatingPreview(event: MouseEvent) {
+function activateFloatingPreview(event: MouseEvent, action: 'expand' | 'move') {
   const pointerClick = event.detail > 0 || (event instanceof PointerEvent && event.pointerType)
-  if (!skipFloatClick || !pointerClick) emit('expand')
+  const dragged = skipFloatClick && pointerClick
   skipFloatClick = false
+  if (dragged || floatDrag) return
+  if (action === 'expand') {
+    emit('expand')
+  } else {
+    // A tap moves clockwise from the nearest corner, without requiring a drag.
+    const { x, y } = floatPosition.value
+    floatPosition.value = { x: y < 0.5 ? 1 : 0, y: x < 0.5 ? 0 : 1 }
+  }
 }
 
 const floatDirections = new Map<string, Point>([
@@ -287,9 +306,10 @@ function clampPan() {
   const element = preview.value
   const width = screen.original ? picture.value?.width : video.value?.videoWidth
   const height = screen.original ? picture.value?.height : video.value?.videoHeight
+  if (media.width !== width || media.height !== height) tap = undefined
   media.width = width || 0
   media.height = height || 0
-  if (props.floating) return
+  if (floatingCard.value) return
   if (!element || !width || !height) { pan.x = 0; pan.y = 0; return }
   if (zoom.value > maxZoom.value) zoom.value = maxZoom.value
   const fit = Math.min(element.clientWidth / width, element.clientHeight / height)
@@ -320,7 +340,7 @@ function beginGesture() {
   else gesture = undefined
 }
 function down(event: PointerEvent) {
-  if (props.floating || !live.value || event.button !== 0 || (event.target as HTMLElement).closest('button')) return
+  if (floatingCard.value || !live.value || event.button !== 0 || (event.target as HTMLElement).closest('button')) return
   tap = pointers.size === 0 && directTap.value && pointOnDisplay(event.clientX, event.clientY)
     ? { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp }
     : undefined
@@ -376,10 +396,12 @@ function up(event: PointerEvent) {
   <div
     ref="panel"
     class="flex min-h-0 flex-col"
-    :class="floating
-      ? 'absolute z-[9] aspect-video w-[clamp(128px,48vw,240px)] overflow-hidden rounded-2xl border border-line-strong bg-black shadow-xl'
-      : 'h-full gap-2 px-2 pt-1 pb-2'"
-    :style="floating ? floatStyle : undefined"
+    :class="{
+      'absolute z-[9] aspect-video w-[clamp(164px,48vw,240px)] overflow-hidden rounded-2xl border border-line-strong bg-black shadow-xl': floatingCard,
+      'absolute inset-0': floating && fullView,
+      'h-full gap-2 px-2 pt-1 pb-2': !floating,
+    }"
+    :style="floatingCard ? floatStyle : undefined"
   >
     <div v-if="!floating" class="flex shrink-0 items-center gap-1.5">
       <Monitor :size="19" class="ml-1 shrink-0 text-muted" aria-hidden="true" />
@@ -444,10 +466,10 @@ function up(event: PointerEvent) {
         ref="displayArea"
         tabindex="-1"
         role="region"
-        :aria-label="floating ? 'Floating Mac display' : fullView ? 'Fullscreen Mac display' : 'Mac display preview'"
+        :aria-label="fullView ? 'Fullscreen Mac display' : floating ? 'Floating Mac display' : 'Mac display preview'"
         class="display-preview relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-black"
         :class="fullView ? 'fixed! inset-0 z-[100] px-2 pt-[calc(env(safe-area-inset-top)+52px)] pb-[env(safe-area-inset-bottom)]' : 'rounded-2xl'"
-        :style="floating ? { flex: '1 1 0%' } : fullView ? undefined : previewStyle"
+        :style="fullView ? undefined : floating ? { flex: '1 1 0%' } : previewStyle"
       >
         <div v-if="fullView" class="absolute inset-x-2 top-[env(safe-area-inset-top)] flex h-12 items-center justify-between gap-2 text-white">
           <span class="min-w-0 truncate px-2 text-[13px]">{{ display?.name }}{{ screen.original ? ' · HD text · lossless' : '' }}</span>
@@ -472,19 +494,20 @@ function up(event: PointerEvent) {
           muted
           playsinline
           disablepictureinpicture
-          class="h-full w-full object-contain"
+          class="pointer-events-none h-full w-full object-contain"
           :class="{ 'opacity-0': !live }"
-          :style="floating ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+          :style="floatingCard ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
           aria-label="Live view of the selected Mac display"
           @loadedmetadata="clampPan"
+          @resize="clampPan"
         />
         <canvas
           ref="picture"
           v-show="live && screen.original"
           role="img"
           aria-label="Lossless HD view of the selected Mac display"
-          class="h-full w-full object-contain"
-          :style="floating ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+          class="pointer-events-none h-full w-full object-contain"
+          :style="floatingCard ? undefined : { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
           @load="clampPan"
         />
         <div v-if="!live && !floating" class="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto px-5 py-3 text-center text-[#d7dce2]" role="status" aria-live="polite">
@@ -497,30 +520,45 @@ function up(event: PointerEvent) {
           </template>
           <button v-if="screen.needsPlay" type="button" class="flex min-h-11 items-center gap-2 rounded-full bg-accent px-4 text-[13px] font-semibold text-accent-text" @click="playViewing"><Play :size="16" />Show display</button>
         </div>
-        <p v-if="live && screen.message && !floating" class="absolute top-2 right-2 left-2 rounded-lg bg-black/75 px-3 py-2 text-center text-[12px] text-white" role="status">{{ screen.message }}</p>
-        <template v-if="floating">
-          <button
-            type="button"
-            class="absolute inset-0 touch-none cursor-grab text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent active:cursor-grabbing"
-            aria-label="Expand display preview"
-            aria-description="Drag or use the arrow keys to move the preview."
-            @pointerdown="grabFloatingPreview"
+        <p v-if="live && screen.message && !floatingCard" class="absolute top-2 right-2 left-2 rounded-lg bg-black/75 px-3 py-2 text-center text-[12px] text-white" role="status">{{ screen.message }}</p>
+        <div v-if="floating" v-show="!fullView" class="absolute inset-0 text-white">
+          <div v-if="!live || screen.message" class="absolute inset-0 grid place-items-center bg-black/60 px-11 text-center text-[12px]" role="status">
+            {{ screen.needsPlay ? 'Tap to open' : live ? 'Interrupted' : 'Connecting…' }}
+          </div>
+          <div
+            class="absolute inset-0 touch-none"
             @pointermove="dragFloatingPreview"
             @pointerup="releaseFloatingPreview"
             @pointercancel="releaseFloatingPreview"
             @lostpointercapture="releaseFloatingPreview"
             @keydown="moveFloatingWithKeys"
-            @click="expandFloatingPreview"
           >
-            <Grip :size="16" class="absolute top-2 left-2 size-7 rounded-lg bg-black/75 p-1.5" aria-hidden="true" />
-            <Maximize :size="17" class="absolute bottom-2 left-2 size-8 rounded-lg bg-black/75 p-2" />
+            <button
+              type="button"
+              class="absolute inset-0 size-full cursor-grab focus-visible:-outline-offset-2 active:cursor-grabbing"
+              aria-label="Expand display preview"
+              aria-description="Open the Display tab. Drag or use the arrow keys to move the preview."
+              @pointerdown="grabFloatingPreview"
+              @click="activateFloatingPreview($event, 'expand')"
+            />
+            <button
+              type="button"
+              class="float-button top-0 left-0 cursor-grab active:cursor-grabbing"
+              aria-label="Move floating preview"
+              title="Drag to move or tap for the next corner"
+              @pointerdown="grabFloatingPreview"
+              @click="activateFloatingPreview($event, 'move')"
+            ><Grip :size="18" /></button>
+          </div>
+          <button type="button" class="float-button bottom-0 left-0" aria-label="Fullscreen display" :disabled="!live" @click="enterFullscreen">
+            <Maximize :size="17" />
           </button>
-          <button type="button" class="absolute top-0 right-0 grid size-11 place-items-center text-white" aria-label="Stop floating preview" @click="stopViewing()">
-            <X :size="18" class="size-8 rounded-lg bg-black/75 p-1.5" />
+          <button type="button" class="float-button top-0 right-0" aria-label="Stop floating preview" @click="stopViewing()">
+            <X :size="18" />
           </button>
-        </template>
         </div>
-        <div v-if="live && !compactPreview && !floating" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
+        </div>
+        <div v-if="live && !compactPreview && !floatingCard" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
           <button
             type="button"
             class="flex min-h-11 items-center gap-1.5 rounded-xl bg-black/70 px-2.5 text-[12px] text-white disabled:opacity-40"
@@ -557,6 +595,16 @@ function up(event: PointerEvent) {
 </template>
 
 <style scoped>
+@reference '../style.css';
+.float-button {
+  @apply absolute grid size-11 place-items-center rounded-xl focus-visible:-outline-offset-2 disabled:opacity-40;
+}
+.float-button svg {
+  @apply pointer-events-none size-8 rounded-[10px] bg-black/75 p-[7px] ring-1 ring-inset ring-white/15;
+}
+.float-button:active svg {
+  @apply bg-accent text-accent-text;
+}
 .display-preview { container-type: inline-size; }
 .pointer-label { display: none; }
 @container (min-width: 300px) {

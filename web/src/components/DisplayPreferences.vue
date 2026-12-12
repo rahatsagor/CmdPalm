@@ -40,7 +40,9 @@ const qualities = [
     v-if="state.features.displayTap"
     v-model="settings.displayTapToClick"
     label="Tap display to click"
-    hint="Tap the live picture to click there on the Mac. Pinch to zoom and drag to pan."
+    :hint="state.features.permission
+      ? 'Tap the live picture to click there on the Mac. Tapping a floating preview opens Display instead.'
+      : 'To click on the Mac, allow CmdPalm in System Settings → Privacy & Security → Accessibility.'"
   />
   <fieldset class="mt-3 min-w-0">
     <legend class="mb-2 text-[15px] font-medium">Viewing quality</legend>
@@ -74,6 +76,6 @@ const qualities = [
     :format="(value) => `${Math.round(value * 100)}%`"
   />
   <p class="mt-3 text-[13px] leading-relaxed text-muted">
-    Pinch or drag a zoomed preview to look around. Use the trackpad or keyboard to control the Mac.
+    Pinch to zoom and drag to look around. Pin a live preview to see it on other tabs, then drag it or tap its grip to switch corners.
   </p>
 </template>

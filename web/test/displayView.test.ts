@@ -24,7 +24,7 @@ beforeEach(async () => {
   viewing = await import('../src/lib/screen')
   connection.connect()
   lastSocket().open()
-  lastSocket().receive({ ...welcome, features: { ...welcome.features, display: true, displayOriginal: true } })
+  lastSocket().receive({ ...welcome, features: { ...welcome.features, display: true, displayOriginal: true, displayTap: true } })
   document.body.innerHTML = '<main><button id="outside">Other control</button><div id="mount"></div></main><aside inert="">Already inert</aside>'
 })
 
@@ -168,6 +168,50 @@ describe('floating display', () => {
     expect(socket.sent.filter((message) => message.t === 'displayStop')).toHaveLength(1)
   })
 
+  it('moves to the next corner on a grip tap and returns from fullscreen to the same preview', async () => {
+    const { app, DisplayView, media, settings, socket } = await pinDisplay()
+    settings.tab = 'trackpad'
+    settings.displayTapToClick = true
+    await nextTick()
+    const panel = app.getComponent(DisplayView).element as HTMLElement
+    const grip = app.get('button[aria-label="Move floating preview"]')
+    const start = panel.style.transform
+    await grip.trigger('click')
+    const moved = panel.style.transform
+    expect(moved).not.toBe(start)
+    expect(settings.tab).toBe('trackpad')
+
+    const fullscreen = app.get('button[aria-label="Fullscreen display"]')
+    ;(fullscreen.element as HTMLElement).focus()
+    await fullscreen.trigger('click')
+    const region = app.get('[aria-label="Fullscreen Mac display"]')
+    expect(region.get('video').element).toBe(media)
+    expect(panel.style.transform).toBe('')
+    expect(app.get('.trackpad').element.closest('[inert]')).not.toBeNull()
+    expect(region.find('button[aria-label="Zoom in preview"]').exists()).toBe(true)
+    await button(app, 'Exit').trigger('click')
+    await nextTick()
+    expect(app.get('.trackpad').element.closest('[inert]')).toBeNull()
+    expect(app.get('[aria-label="Floating Mac display"]').get('video').element).toBe(media)
+    expect(document.activeElement).toBe(fullscreen.element)
+    expect(panel.style.transform).toBe(moved)
+    expect(settings.tab).toBe('trackpad')
+    expect(PreviewPeer.all).toHaveLength(1)
+    expect(socket.sent.filter(m => m.t === 'displayStop' || m.t === 'displayTap')).toEqual([])
+  })
+
+  it('explains why the preview disappeared if the stream ends on another tab', async () => {
+    const { app, settings, socket } = await pinDisplay()
+    settings.tab = 'keyboard'
+    await nextTick()
+    const id = socket.sent.find(message => message.t === 'displayStart')!.id
+    socket.receive({ t: 'displayState', id, state: 'stopped', message: 'The display was disconnected.' })
+    await nextTick()
+    expect(app.find('[aria-label="Floating Mac display"]').exists()).toBe(false)
+    expect(connection.state.notices).toContainEqual(expect.objectContaining({ message: 'The display was disconnected.' }))
+    expect(settings.tab).toBe('keyboard')
+  })
+
   it('moves within the phone controls and distinguishes a drag from a tap', async () => {
     const { app, DisplayView, media, settings, socket } = await pinDisplay()
     settings.tab = 'trackpad'
@@ -216,13 +260,27 @@ describe('floating display', () => {
     await surface.trigger('click', { detail: 1 })
     expect(settings.tab).toBe('display')
   })
+
+  it('keeps drag cancellation local to the grip and lets the next tap open the picture', async () => {
+    const { app, settings } = await pinDisplay()
+    settings.tab = 'apps'
+    await flushPromises()
+    const grip = app.get('button[aria-label="Move floating preview"]')
+    const picture = app.get('button[aria-label="Expand display preview"]')
+    const event = { pointerId: 5, button: 0, pointerType: 'touch' }
+    await grip.trigger('pointerdown', event)
+    await grip.trigger('pointercancel', event)
+    await picture.trigger('pointerdown', event)
+    await picture.trigger('pointerup', event)
+    await picture.trigger('click', { detail: 1 })
+    expect(settings.tab).toBe('display')
+  })
 })
 
 describe('tapping the display', () => {
-  it('maps the visible picture to the active stream and ignores margins, pans and pinches', async () => {
+  it('maps the visible picture and rejects margins, pans, pinches, interruptions and mid-tap rotation', async () => {
     vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     const socket = lastSocket()
-    socket.receive({ t: 'features', features: { ...welcome.features, display: true, displayTap: true } })
     const { settings } = await import('../src/lib/settings')
     settings.displayTapToClick = true
     const { view } = await mountViewer()
@@ -231,7 +289,7 @@ describe('tapping the display', () => {
     await nextTick()
     const video = view.get('video')
     const preview = video.element.parentElement!
-    Object.defineProperties(video.element, { videoWidth: { value: 200 }, videoHeight: { value: 100 } })
+    Object.defineProperties(video.element, { videoWidth: { configurable: true, value: 200 }, videoHeight: { value: 100 } })
     vi.spyOn(preview, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 200, 200))
     vi.spyOn(preview, 'setPointerCapture').mockImplementation(() => {})
     await video.trigger('loadedmetadata')
@@ -250,9 +308,22 @@ describe('tapping the display', () => {
     pointer('pointerdown', 90, 95, 2)
     pointer('pointerup', 90, 95, 2)
     pointer('pointerup', 60, 95)
+    viewing.screen.message = 'Video connection interrupted…'
+    pointer('pointerdown', 60, 95)
+    pointer('pointerup', 60, 95)
+    viewing.screen.message = ''
+    pointer('pointerdown', 60, 95)
+    Object.defineProperty(video.element, 'videoWidth', { value: 100 })
+    await video.trigger('resize')
+    pointer('pointerup', 60, 95)
+    pointer('pointerdown', 60, 95)
+    pointer('pointerup', 60, 95)
 
     const id = socket.sent.find((message) => message.t === 'displayStart')!.id
-    expect(socket.sent.filter((message) => message.t === 'displayTap')).toEqual([{ t: 'displayTap', id, x: 0.25, y: 0.25 }])
+    expect(socket.sent.filter((message) => message.t === 'displayTap')).toEqual([
+      { t: 'displayTap', id, x: 0.25, y: 0.25 },
+      { t: 'displayTap', id, x: 0.25, y: 0.375 },
+    ])
   })
 })
 

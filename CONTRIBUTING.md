@@ -193,6 +193,12 @@ Check fullscreen keyboard entry and exit, then rotate between portrait and
 landscape while viewing. Hidden navigation must remain inaccessible, and
 normal controls must work again after Exit or Stop.
 
+Pin a live stream and switch to Trackpad. Tap the grip to change corners,
+drag the grip and picture, and check that neither drag opens Display. The
+fullscreen button should fill the viewport; Exit should restore Trackpad
+and the previous card position. Tap the picture to open Display without
+restarting the stream. Switch tabs again and close the card to end viewing.
+
 For capture lifecycle changes, overlap display-list refreshes with monitor
 change notifications while a view is active. Also stop a capture while it is
 starting and verify that late frames or stopped-status callbacks cannot end

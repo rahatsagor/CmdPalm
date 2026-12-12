@@ -88,15 +88,18 @@ onMounted(() => {
       <div class="flex min-h-0 flex-1">
         <SideRail v-if="layout.compact" @settings="showSettings = true" />
         <main class="relative min-h-0 min-w-0 flex-1" :class="layout.compact ? 'main-compact' : 'safe-x'">
-          <KeepAlive>
-            <component v-if="settings.tab !== 'display'" :is="views[settings.tab]" :key="settings.tab" />
-          </KeepAlive>
-          <DisplayView
-            v-if="settings.tab === 'display' || pinnedDisplay"
-            v-model:pinned="pinnedDisplay"
-            :floating="settings.tab !== 'display'"
-            @expand="selectTab('display')"
-          />
+          <!-- Anchor the floating card inside the safe-area padding, not under the notch. -->
+          <div class="relative h-full">
+            <KeepAlive>
+              <component v-if="settings.tab !== 'display'" :is="views[settings.tab]" :key="settings.tab" />
+            </KeepAlive>
+            <DisplayView
+              v-if="settings.tab === 'display' || pinnedDisplay"
+              v-model:pinned="pinnedDisplay"
+              :floating="settings.tab !== 'display'"
+              @expand="selectTab('display')"
+            />
+          </div>
           <div
             v-if="state.paused"
             class="paused-veil absolute inset-0 z-10 grid place-items-center bg-bg/70 px-8 text-center backdrop-blur-sm"
