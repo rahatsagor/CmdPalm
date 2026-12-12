@@ -126,7 +126,7 @@ const customLayout = computed(() => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col gap-2 px-2 pb-2" :class="[layout.compact ? 'pt-0' : 'pt-1', { 'overflow-y-auto': props.embedded }]">
+  <div class="flex h-full flex-col gap-2 px-2 pb-2 [container:typing_/_size]" :class="[layout.compact ? 'pt-0' : 'pt-1', { 'overflow-y-auto': props.embedded }]">
     <div class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
       <div class="flex w-full max-w-xs items-center gap-2">
         <Segmented
@@ -212,7 +212,7 @@ const customLayout = computed(() => {
       </template>
 
       <div v-else class="flex min-h-0 flex-1 flex-col" :class="props.embedded ? 'justify-start' : 'justify-end'">
-        <TrackpadSurface v-if="!props.embedded" class="mb-2 min-h-24 flex-1">
+        <TrackpadSurface v-if="!props.embedded" class="mb-2 min-h-0 flex-1">
           <ScrollRail v-if="settings.scrollStrip !== 'off'" />
         </TrackpadSurface>
         <Composer :compact="settings.simpleTyping || (props.embedded && props.compact)" />

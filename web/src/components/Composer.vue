@@ -219,8 +219,8 @@ defineExpose({ focus: () => field.value?.focus() })
 
 <template>
   <div class="flex flex-col gap-2">
-    <ModifierStrip v-if="!compact" />
-    <div v-if="!compact" class="flex h-11 gap-1.5">
+    <ModifierStrip v-if="!compact" class="typing-tools" />
+    <div v-if="!compact" class="typing-tools flex h-11 gap-1.5">
       <label
         v-for="key in arrows"
         :key="key.code"
@@ -319,6 +319,14 @@ defineExpose({ focus: () => field.value?.focus() })
 </template>
 
 <style scoped>
+/* The phone keyboard can leave much less space than the layout viewport.
+   Keep the field and its actions above the navigation while it is open. */
+@container typing (max-height: 344px) {
+  .typing-tools { display: none; }
+}
+@container typing (max-height: 250px) {
+  textarea { height: 44px; min-height: 44px; }
+}
 .key {
   box-shadow: 0 1px 0 rgb(0 0 0 / 0.35);
 }

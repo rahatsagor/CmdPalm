@@ -59,7 +59,7 @@ async function toggleTyping() {
 </script>
 
 <template>
-  <div class="flex h-full flex-col gap-2 px-2 pt-1 pb-2" :class="layout.compact && 'pt-2'">
+  <div class="flex h-full flex-col gap-2 px-2 pt-1 pb-2 [container:typing_/_size]" :class="layout.compact && 'pt-2'">
     <!-- Landscape phones put the keys and buttons beside the trackpad. -->
     <div class="flex min-h-0 flex-1 gap-2" :class="!layout.compact && 'flex-col'">
       <ModifierStrip v-if="!typing" :vertical="layout.compact">
@@ -77,7 +77,7 @@ async function toggleTyping() {
       <TrackpadSurface class="min-h-0 min-w-0 flex-1" :edge="atEdge" @pointerdown.capture="touched = true">
         <ScrollRail v-if="settings.scrollStrip !== 'off'" />
         <div
-          v-if="!touched"
+          v-if="!touched && !typing"
           class="pointer-events-none absolute inset-0 grid place-items-center px-10 text-center text-[13px] leading-relaxed text-muted transition-opacity"
         >
           <p>
