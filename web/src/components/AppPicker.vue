@@ -32,7 +32,7 @@ const apps = computed(() => {
           class="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left active:bg-surface-3"
           @click="emit('select', app.id, app.name)"
         >
-          <AppIcon :id="app.id" :size="30" />
+          <AppIcon lazy :id="app.id" :size="30" />
           <span class="min-w-0 flex-1 truncate text-[15px]">{{ app.name }}</span>
           <span v-if="app.running" class="size-1.5 rounded-full bg-muted" aria-label="running" />
           <Check v-if="app.id === selected" :size="18" class="text-accent" />

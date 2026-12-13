@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let conn: typeof import('../src/lib/connection')
 let icons: typeof import('../src/lib/icons')
@@ -19,6 +19,8 @@ beforeEach(async () => {
   icons = await import('../src/lib/icons')
   conn.state.sessionKey = 'first'
 })
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('app icon cache', () => {
   it('does not fetch again after a reconnect with a new session key', async () => {
@@ -106,6 +108,50 @@ describe('app icon cache', () => {
 })
 
 describe('AppIcon', () => {
+  it('fetches only visible list icons, including after a search or reconnect', async () => {
+    let intersect!: (target: Element, visible: boolean) => void
+    const unobserve = vi.fn()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+        intersect = (target, isIntersecting) => callback([{ target, isIntersecting }])
+      }
+      observe() {}
+      unobserve = unobserve
+    })
+    const { default: AppIcon } = await import('../src/components/AppIcon.vue')
+    const first = mount(AppIcon, { props: { id: 'first', lazy: true } })
+    const last = mount(AppIcon, { props: { id: 'last', lazy: true } })
+    await flushPromises()
+    expect(fetchMock).not.toHaveBeenCalled()
+    intersect(first.element, true)
+    await flushPromises()
+    expect(first.get('img').attributes('src')).toBe('blob:icon-1')
+    intersect(first.element, false)
+    conn.state.sessionKey = 'second'
+    await last.setProps({ id: 'result' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    intersect(last.element, true)
+    await flushPromises()
+    expect(last.get('img').attributes('src')).toBe('blob:icon-2')
+    expect(String(fetchMock.mock.calls[1]![0])).toContain('id=result')
+    intersect(first.element, true)
+    await flushPromises()
+    expect(first.get('img').attributes('src')).toBe('blob:icon-1')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    first.unmount()
+    last.unmount()
+    expect(unobserve).toHaveBeenCalledTimes(2)
+  })
+
+  it('still loads list icons in a browser without visibility observation', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const { default: AppIcon } = await import('../src/components/AppIcon.vue')
+    const icon = mount(AppIcon, { props: { id: 'x', lazy: true } })
+    await flushPromises()
+    expect(icon.get('img').attributes('src')).toBe('blob:icon-1')
+    icon.unmount()
+  })
+
   it('renders the cached blob URL', async () => {
     const { default: AppIcon } = await import('../src/components/AppIcon.vue')
     const wrapper = mount(AppIcon, { props: { id: 'x', size: 48 } })

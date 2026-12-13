@@ -2,6 +2,23 @@ import { iconPixels, iconUrl, state } from './connection'
 
 const MAX_ICONS = 256
 
+// A single observer covers the app grid, pickers and offscreen Deck pages.
+// Native image lazy loading would be too late: we fetch the blob ourselves.
+const visibility = new WeakMap<Element, (visible: boolean) => void>()
+let observer: IntersectionObserver | undefined
+
+export function observeIcon(element: Element, update: (visible: boolean) => void) {
+  observer ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) visibility.get(entry.target)?.(entry.isIntersecting)
+  })
+  visibility.set(element, update)
+  observer.observe(element)
+  return () => {
+    observer?.unobserve(element)
+    visibility.delete(element)
+  }
+}
+
 // Icon URLs carry the per-connection session key, so the browser would fetch
 // every icon again after each reconnect. Keep the pictures here instead.
 const cache = new Map<string, string>()

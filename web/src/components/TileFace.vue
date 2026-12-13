@@ -35,7 +35,7 @@ const labelSize = computed(() => (props.size ? `${Math.round(Math.min(13, Math.m
 
 <template>
   <div class="flex h-full w-full flex-col items-center justify-center overflow-hidden" :class="tight ? 'gap-1 p-1' : 'gap-1.5 p-2'">
-    <AppIcon v-if="icon.kind === 'app'" :id="icon.id" :size="iconSize + 8" />
+    <AppIcon v-if="icon.kind === 'app'" lazy :id="icon.id" :size="iconSize + 8" />
     <span v-else-if="icon.kind === 'emoji'" class="leading-none" :style="{ fontSize: `${iconSize}px` }">{{ icon.text }}</span>
     <component :is="symbol(icon.name)" v-else :size="iconSize - 6" :stroke-width="1.75" />
     <span

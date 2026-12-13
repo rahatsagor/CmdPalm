@@ -184,7 +184,7 @@ function onClick(app: AppEntry, event: MouseEvent) {
           @contextmenu.prevent="openMenu(app)"
         >
           <span class="relative">
-            <AppIcon :id="app.id" :size="56" :class="app.hidden && 'opacity-50'" />
+            <AppIcon lazy :id="app.id" :size="56" :class="app.hidden && 'opacity-50'" />
             <span v-if="app.active" class="absolute -bottom-1 left-1/2 h-1 w-4 -translate-x-1/2 rounded-full bg-accent" />
             <span v-else-if="isOpen(app)" class="absolute -bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-muted" />
           </span>
