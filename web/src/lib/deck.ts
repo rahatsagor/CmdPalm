@@ -30,7 +30,7 @@ export function clone<T>(value: T): T {
  * because editing (dragging tiles) changes the shown deck in place. */
 let confirmed: Deck | null = state.deck ? clone(state.deck) : null
 export const deckHistory = reactive({ saving: false, undo: 0, redo: 0 })
-interface Edit { before: Deck; after: Deck }
+interface Edit { before: Deck; after: Deck; bytes: number }
 const undo: Edit[] = []
 const redo: Edit[] = []
 let historyEpoch = 0
@@ -39,6 +39,7 @@ let pending: {
   id: number
   next: Deck
   before: Deck
+  bytes: number
   record: boolean
   resolve: (saved: boolean) => void
   timer: ReturnType<typeof setTimeout>
@@ -68,10 +69,12 @@ function finishSave(ok: boolean, message?: string) {
     if (confirmed) state.deck = clone(confirmed)
     if (message) notify(message, 'warning', 'deck')
   } else if (saving.record && confirmed && same(confirmed, saving.next) && !same(saving.before, saving.next)) {
-    undo.push({ before: saving.before, after: clone(saving.next) })
+    // Confirmed snapshots are immutable. Share them across consecutive edits
+    // and budget history without serializing all the old snippets again.
+    undo.push({ before: saving.before, after: confirmed, bytes: sizeOf(saving.before) + saving.bytes })
     redo.length = 0
-    // Keep history useful without retaining unbounded snippet contents.
-    while (undo.length > 20 || (undo.length > 1 && JSON.stringify(undo).length > 1024 * 1024)) undo.shift()
+    let bytes = undo.reduce((total, edit) => total + edit.bytes, 0)
+    while (undo.length > 20 || (undo.length > 1 && bytes > 1024 * 1024)) bytes -= undo.shift()!.bytes
     counts()
   }
   saving.resolve(ok)
@@ -109,7 +112,8 @@ export function saveDeck(deck: Deck, record = true): Promise<boolean> {
     notify('Wait for the current Deck change to finish.', 'info', 'deck')
     return Promise.resolve(false)
   }
-  const bytes = sizeOf(deck)
+  const json = JSON.stringify(deck)
+  const bytes = encoder.encode(json).length
   if (bytes > LIMITS.bytes) {
     // A deck saved before the limit existed can't be saved while it is over
     // it. Let it shrink on the phone until it fits, then save it once.
@@ -124,12 +128,13 @@ export function saveDeck(deck: Deck, record = true): Promise<boolean> {
   }
   return new Promise((resolve) => {
     const id = ++nextSaveId
+    const next = JSON.parse(json) as Deck
     pending = {
-      id, next: clone(deck), before: clone(confirmed ?? deck), record, resolve,
+      id, next, before: confirmed ?? next, bytes, record, resolve,
       timer: setTimeout(() => finishSave(false, 'The Mac hasn’t confirmed this change. Your edit is still here; try saving again.'), 8000),
     }
     deckHistory.saving = true
-    if (!send({ t: 'deckSave', deck: clone(deck), id, ...(state.deckRevision !== undefined ? { revision: state.deckRevision } : {}) })) {
+    if (!send({ t: 'deckSave', deck: next, id, ...(state.deckRevision !== undefined ? { revision: state.deckRevision } : {}) })) {
       finishSave(false, 'Not connected to the Mac, so the deck wasn’t changed.')
     }
   })
