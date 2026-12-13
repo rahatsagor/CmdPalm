@@ -41,6 +41,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Dense Deck pages tighten the spacing or show fewer columns to keep buttons at least 44 pixels wide on small phones. This does not change the page on other devices.
 - Saving a large Deck no longer copies and reprocesses the entire undo history on every edit.
 - Live typing checks just the changed text instead of splitting the entire draft into characters on every keystroke.
+- The typing field on Trackpad and Keyboard keeps two full lines visible when the phone keyboard leaves little room.
 - Tap **Find My Pointer** on Trackpad to highlight the cursor on the Mac without moving it. It also works as a Deck button or gesture.
 - Turn on **Quick Actions** in Trackpad settings to add, name and reorder up to five shortcuts above the pad. Each device can have its own row without changing the shared Deck.
 - Dictate directly from the Trackpad with the microphone button on an encrypted connection.

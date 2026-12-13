@@ -258,7 +258,7 @@ defineExpose({ focus: () => field.value?.focus() })
         autocapitalize="sentences"
         autocomplete="off"
         spellcheck="true"
-        :placeholder="live ? 'Type here — it appears on the Mac as you type' : 'Type, then send to the Mac'"
+        :placeholder="live ? 'Type directly on the Mac' : 'Type, then send to the Mac'"
         class="block max-h-40 min-h-16 w-full resize-none bg-transparent px-3 py-2.5 text-[16px] leading-snug outline-none placeholder:text-faint"
         aria-label="Text to type on the Mac"
         @input="syncLive"
@@ -325,7 +325,8 @@ defineExpose({ focus: () => field.value?.focus() })
   .typing-tools { display: none; }
 }
 @container typing (max-height: 250px) {
-  textarea { height: 44px; min-height: 44px; }
+  /* Keep both rows; trim the padding instead of cutting off the second line. */
+  textarea { min-height: 44px; padding-block: 4px; line-height: 1.25; }
 }
 .key {
   box-shadow: 0 1px 0 rgb(0 0 0 / 0.35);
