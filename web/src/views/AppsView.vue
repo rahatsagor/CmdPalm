@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ChevronLeft, EyeOff, LoaderCircle, Monitor, Power, RefreshCw, Search, SquarePlus, SquareArrowOutUpRight } from '@lucide/vue'
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import Segmented from '@/components/Segmented.vue'
 import Sheet from '@/components/Sheet.vue'
-import { isOpen, loadApps, markQuitting } from '@/lib/apps'
+import { isOpen, loadApps, markQuitting, useAppList } from '@/lib/apps'
 import { moveWindow, notify, onMessage, send, state } from '@/lib/connection'
 import { addTileToCurrentPage, newTile } from '@/lib/deck'
 import { haptic } from '@/lib/haptics'
@@ -94,9 +94,7 @@ async function sendWindowMove(display: DisplayInfo) {
   }
 }
 
-onMounted(() => loadApps(true))
-// Kept alive between tabs, so refresh (at most every few seconds) on return.
-onActivated(() => loadApps())
+useAppList()
 
 const apps = computed(() => {
   const q = query.value.trim().toLowerCase()

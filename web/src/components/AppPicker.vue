@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Check, LoaderCircle, Search } from '@lucide/vue'
-import { computed, onMounted, ref } from 'vue'
-import { loadApps } from '@/lib/apps'
+import { computed, ref } from 'vue'
+import { useAppList } from '@/lib/apps'
 import { state } from '@/lib/connection'
 import AppIcon from './AppIcon.vue'
 
@@ -9,7 +9,7 @@ defineProps<{ selected?: string }>()
 const emit = defineEmits<{ select: [id: string, name: string] }>()
 
 const query = ref('')
-onMounted(() => loadApps())
+useAppList()
 
 const apps = computed(() => {
   const q = query.value.trim().toLowerCase()

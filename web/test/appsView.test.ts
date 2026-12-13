@@ -1,6 +1,6 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { KeepAlive, h, nextTick, ref } from 'vue'
 import type { AppEntry } from '../src/lib/protocol'
 import { FakeSocket, lastSocket, welcome } from './fakeSocket'
 
@@ -39,6 +39,81 @@ async function mountApps() {
   await nextTick()
   return wrapper
 }
+
+describe('catalog subscriptions', () => {
+  const requests = () => lastSocket().sent.filter(message => message.t === 'apps')
+
+  it('folds app changes and quit follow-ups into one refresh when a cached tab returns', async () => {
+    const { default: AppsView } = await import('../src/views/AppsView.vue')
+    const { markQuitting } = await import('../src/lib/apps')
+    const shown = ref(true)
+    wrapper = mount({ setup: () => () => h(KeepAlive, null, { default: () => shown.value ? h(AppsView) : h('div') }) })
+    await nextTick()
+    expect(requests()).toHaveLength(1)
+    lastSocket().receive({ t: 'apps', apps: [closedApp] })
+    markQuitting(closedApp.id)
+    shown.value = false
+    await nextTick()
+    for (let i = 0; i < 10; i++) {
+      lastSocket().receive({ t: 'appsChanged' })
+      await vi.advanceTimersByTimeAsync(150)
+    }
+    expect(requests()).toHaveLength(1)
+    shown.value = true
+    await nextTick()
+    expect(requests()).toHaveLength(2)
+    shown.value = false
+    await nextTick()
+    shown.value = true
+    await nextTick()
+    expect(requests()).toHaveLength(2)
+  })
+
+  it('keeps app pickers current but does not refresh behind fullscreen or while paused', async () => {
+    const { default: AppPicker } = await import('../src/components/AppPicker.vue')
+    const { viewerFullscreen } = await import('../src/lib/display')
+    wrapper = mount(AppPicker)
+    await nextTick()
+    expect(requests()).toHaveLength(1)
+    viewerFullscreen.value = true
+    lastSocket().receive({ t: 'appsChanged' })
+    await nextTick()
+    expect(requests()).toHaveLength(1)
+    lastSocket().receive({ t: 'paused', paused: true })
+    viewerFullscreen.value = false
+    await nextTick()
+    expect(requests()).toHaveLength(1)
+    lastSocket().receive({ t: 'paused', paused: false })
+    await nextTick()
+    expect(requests()).toHaveLength(2)
+    lastSocket().receive({ t: 'appsChanged' })
+    await nextTick()
+    expect(requests()).toHaveLength(3)
+    wrapper.unmount()
+    wrapper = undefined
+    lastSocket().receive({ t: 'appsChanged' })
+    await nextTick()
+    expect(requests()).toHaveLength(3)
+  })
+
+  it('does not refetch a hidden catalog on reconnect, even if the first request never arrived', async () => {
+    const { default: AppsView } = await import('../src/views/AppsView.vue')
+    const shown = ref(true)
+    wrapper = mount({ setup: () => () => h(KeepAlive, null, { default: () => shown.value ? h(AppsView) : h('div') }) })
+    await nextTick()
+    expect(requests()).toHaveLength(1)
+    lastSocket().drop()
+    shown.value = false
+    await vi.advanceTimersByTimeAsync(1000)
+    lastSocket().open()
+    lastSocket().receive(welcome)
+    await nextTick()
+    expect(requests()).toHaveLength(0)
+    shown.value = true
+    await nextTick()
+    expect(requests()).toHaveLength(1)
+  })
+})
 
 describe('AppsView empty-state recovery', () => {
   it('shows a closed catalog app after switching from Open to All apps', async () => {
