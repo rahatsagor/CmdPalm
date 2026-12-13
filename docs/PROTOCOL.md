@@ -374,8 +374,12 @@ The host cancels held input on capture replacement, stop, release, permission
 loss or six seconds without a contact update, even if heartbeats continue.
 This is pointer and scroll input, not a virtual touch digitizer.
 
-The phone gathers local ICE candidates and sends its completed offer, then
-applies the answer. There are no external STUN/TURN servers or cloud relays.
+The phone sends its offer as soon as it sets the local description, while
+ICE gathering continues. The Mac uses ICE Lite and includes its candidates
+in the answer. The browser initiates connectivity checks, so the Mac learns
+the phone's address even when the offer has no candidates. No second offer
+or candidate messages are needed. There are no external STUN/TURN servers
+or cloud relays.
 The Mac binds available IPv4/IPv6 interfaces explicitly so ICE retains the
 correct local destination, including on VPN interfaces. A TCP-only reverse
 proxy does not provide a media path. WebRTC encrypts media automatically, but

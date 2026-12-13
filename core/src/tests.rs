@@ -426,12 +426,15 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
         builder.codec_config().clear();
         builder.codec_config().add_h264(108.into(), Some(109.into()), true, 0x42e01f);
         let mut receiver = builder.build(Instant::now());
-        receiver.add_local_candidate(Candidate::host(local, "udp").unwrap());
-        while !matches!(receiver.poll_output().unwrap(), Output::Timeout(_)) {}
         let mut change = receiver.sdp_api();
         change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
         let (offer, pending) = change.apply().unwrap();
+        // Like a phone that has not finished gathering: the Mac gets no
+        // candidate in the offer and no second signaling message.
+        assert!(!offer.to_sdp_string().contains("a=candidate:"));
         send(&mut ws, json!({"t":"displayStart", "id":2, "displayId":"test", "quality":"auto", "sdp":offer.to_sdp_string()})).await;
+        receiver.add_local_candidate(Candidate::host(local, "udp").unwrap());
+        while !matches!(receiver.poll_output().unwrap(), Output::Timeout(_)) {}
         let answer = loop {
             let answer = recv_kind(&mut ws, "displayState").await;
             if answer["state"] == "answer" { break answer; }

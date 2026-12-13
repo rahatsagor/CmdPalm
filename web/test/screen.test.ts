@@ -88,6 +88,35 @@ describe('receive-only display viewing', () => {
     expect(library.screen.status).toBe('connecting')
   })
 
+  it.each(['auto', 'original'] as const)('starts %s before ICE discovery is complete without duplicating the offer', async quality => {
+    vi.stubGlobal('RTCPeerConnection', class extends FakePeer { override iceGatheringState = 'gathering' })
+    const { settings } = await import('../src/lib/settings')
+    settings.displayQuality = quality
+    const socket = connect()
+    library.activateScreen(video, document.createElement('canvas'))
+    list(socket)
+    const started = library.startViewing()
+    await vi.advanceTimersByTimeAsync(0)
+    const offers = () => socket.sent.filter(m => m.t === 'displayStart')
+    expect(offers()).toMatchObject([{ quality }])
+    const rtc = FakePeer.all[0]!
+    rtc.iceGatheringState = 'complete'
+    rtc.dispatchEvent(new Event('icegatheringstatechange'))
+    await started
+    expect(offers()).toHaveLength(1)
+  })
+
+  it('does not signal a viewer stopped while the browser was creating its offer', async () => {
+    const socket = connect()
+    library.activateScreen(video)
+    list(socket)
+    const started = library.startViewing()
+    library.stopViewing()
+    await started
+    expect(FakePeer.all[0]!.closed).toBe(true)
+    expect(socket.sent.some(m => m.t === 'displayStart' || m.t === 'displayAlive')).toBe(false)
+  })
+
   it('sets zero playout delay hints on incoming video receivers when supported', async () => {
     const socket = connect()
     library.activateScreen(video)
