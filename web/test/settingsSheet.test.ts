@@ -47,6 +47,7 @@ describe('settings feature tabs', () => {
     const deck = JSON.stringify(connection.state.deck)
     await settings()
     await click('Quick Actions')
+    await vi.dynamicImportSettled()
     const named = (name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
     await click('Add quick action')
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="New action"]')!
@@ -85,6 +86,7 @@ describe('settings feature tabs', () => {
   it('does not overwrite a replacement shortcut if settings changed with an editor open', async () => {
     prefs.settings.showQuickActions = true
     await settings()
+    await vi.dynamicImportSettled()
     document.querySelector<HTMLButtonElement>('button[aria-label="Edit Copy"]')!.click()
     await nextTick()
     prefs.settings.quickActions = [{ label: 'Next', action: { kind: 'media', key: 'next' } }]
@@ -188,10 +190,12 @@ describe('settings feature tabs', () => {
     await nextTick()
     expect(prefs.settings.fourFinger.tap).toBeNull()
     await click('Tap')
-    document.querySelector<HTMLButtonElement>('[aria-label="Four-finger tap"] [role="switch"]')!.click()
-    await nextTick()
+    const reopened = document.querySelector<HTMLElement>('[aria-label="Four-finger tap"]')!
+    reopened.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
+    await vi.dynamicImportSettled()
+    button('Show Desktop', reopened).click()
     await click('Save')
-    expect(prefs.settings.fourFinger.tap).toEqual({ kind: 'system', name: 'missionControl' })
+    expect(prefs.settings.fourFinger.tap).toEqual({ kind: 'system', name: 'showDesktop' })
     expect(prefs.settings.threeFinger.tap).toEqual({ kind: 'mouse', button: 'middle' })
   })
 
@@ -252,6 +256,7 @@ describe('settings feature tabs', () => {
     const start = vi.spyOn(viewing, 'startViewing').mockResolvedValue()
     await settings()
     await click('Display')
+    await vi.dynamicImportSettled()
     expect(button('HD text').disabled).toBe(true)
     viewing.screen.active = true
     viewing.screen.status = 'live'

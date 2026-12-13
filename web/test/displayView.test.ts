@@ -79,8 +79,7 @@ describe('display preferences while viewing', () => {
     const { default: SettingsSheet } = await import('../src/components/SettingsSheet.vue')
     overlay = mount(SettingsSheet, { attachTo: document.body })
     document.querySelector<HTMLButtonElement>('#settings-tab-display')!.click()
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     const dialog = document.querySelector('[role="dialog"][aria-label="Settings"]')!
     const sharp = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent?.trim().startsWith('Sharper text'))!
     sharp.click()

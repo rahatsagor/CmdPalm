@@ -18,26 +18,26 @@ import {
 } from '@lucide/vue'
 import { computed, nextTick, ref } from 'vue'
 import { appNames } from '@/lib/apps'
-import { describe } from '@/lib/actions'
+import { actionProblem, describe } from '@/lib/actions'
 import { disconnect, labels, notify, state } from '@/lib/connection'
-import { actionProblem, clone } from '@/lib/deck'
 import { deviceModel } from '@/lib/device'
 import { canFullscreen, display, install, installHint, toggleFullscreen } from '@/lib/display'
 import { hapticsSupported, switchOnly } from '@/lib/haptics'
 import type { Action } from '@/lib/protocol'
 import { lazy } from '@/lib/reload'
-import { screen, startViewing } from '@/lib/screen'
-import { DECK_SIZE, resetSettings, settings, type GestureMap, type GestureSlot, type Settings } from '@/lib/settings'
+import { DECK_SIZE, resetSettings, settings, type GestureMap, type GestureSlot } from '@/lib/settings'
+import { clone } from '@/lib/value'
 import { wakeLockSupported } from '@/lib/wakeLock'
 import { voiceSupported } from '@/lib/voice'
-import ActionEditor from './ActionEditor.vue'
-import DisplayPreferences from './DisplayPreferences.vue'
-import QuickActionSettings from './QuickActionSettings.vue'
 import RangeRow from './RangeRow.vue'
 import Segmented from './Segmented.vue'
 import Sheet from './Sheet.vue'
 import Toggle from './Toggle.vue'
 
+// Opening the remote should not load the display receiver or Deck editor.
+const ActionEditor = lazy(() => import('./ActionEditor.vue'))
+const DisplayPreferences = lazy(() => import('./DisplayPreferences.vue'))
+const QuickActionSettings = lazy(() => import('./QuickActionSettings.vue'))
 const CopySettingsSheet = lazy(() => import('./CopySettingsSheet.vue'))
 const BackupSheet = lazy(() => import('./BackupSheet.vue'))
 const emit = defineEmits<{ close: [] }>()
@@ -98,12 +98,6 @@ function featureKey(event: KeyboardEvent, index: number) {
   const tabs = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
   tabs?.[next]?.focus()
 }
-function quality(value: Settings['displayQuality']) {
-  const resume = screen.active && (screen.status === 'connecting' || screen.status === 'live') && value !== settings.displayQuality
-  settings.displayQuality = value
-  if (resume) void startViewing()
-}
-
 const SLOTS: { slot: GestureSlot; label: string }[] = [
   { slot: 'up', label: 'Swipe up' },
   { slot: 'down', label: 'Swipe down' },
@@ -416,7 +410,7 @@ const times = (v: number) => `${v.toFixed(1)}×`
 
         <template v-else-if="feature === 'display'">
           <p class="intro">Choose how to view your Mac screen. Start viewing and choose a monitor in the Display tab.</p>
-          <DisplayPreferences @quality="quality" />
+          <DisplayPreferences />
         </template>
 
         <template v-else-if="feature === 'deck'">

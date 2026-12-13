@@ -5,10 +5,11 @@ import { reactive, watch } from 'vue'
 import { notify, onMessage, send, state } from './connection'
 import { ACTION_LIMITS } from './actions'
 import { Key } from './keys'
-import { equalJson } from './value'
+import { clone, equalJson } from './value'
 import { Mod, type Action, type Deck, type DeckPage, type Tile } from './protocol'
 
 export { actionProblem } from './actions'
+export { clone }
 
 export const LIMITS = { pages: 24, tiles: 64, label: 80, ...ACTION_LIMITS,
   // The whole deck as compact JSON; matches the Mac's MAX_DECK_BYTES.
@@ -20,11 +21,6 @@ export function newId(prefix = 't'): string {
 }
 
 const encoder = new TextEncoder()
-
-/** Plain deep copy; reactive proxies cannot go through structuredClone. */
-export function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
-}
 
 /** The last deck the Mac accepted, restored if a save is rejected. A copy,
  * because editing (dragging tiles) changes the shown deck in place. */

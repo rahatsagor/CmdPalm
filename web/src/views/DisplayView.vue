@@ -415,12 +415,6 @@ function chooseDisplay(id: string) {
   settings.displayId = id
   if (resume) void startViewing()
 }
-function quality(value: typeof settings.displayQuality) {
-  const resume = streaming.value && value !== settings.displayQuality
-  settings.displayQuality = value
-  options.value = false
-  if (resume) void startViewing()
-}
 
 function clampPan() {
   const element = preview.value
@@ -769,7 +763,7 @@ function up(event: PointerEvent) {
           <button type="button" class="grid size-11 place-items-center disabled:opacity-30" aria-label="Zoom in preview" :disabled="zoom >= maxZoom" @click="changeZoom(zoom * 1.4)"><ZoomIn :size="17" /></button>
         </div>
       </div>
-      <DisplayPreferences :show-layout="false" @quality="quality" />
+      <DisplayPreferences :show-layout="false" @quality="options = false" />
     </Sheet>
   </div>
 </template>

@@ -3,6 +3,7 @@ import { Check } from '@lucide/vue'
 import { computed } from 'vue'
 import { state } from '@/lib/connection'
 import { releaseAll } from '@/lib/input'
+import { screen, startViewing } from '@/lib/screen'
 import { settings, type Settings } from '@/lib/settings'
 import RangeRow from './RangeRow.vue'
 import Segmented from './Segmented.vue'
@@ -10,6 +11,16 @@ import Toggle from './Toggle.vue'
 
 withDefaults(defineProps<{ showLayout?: boolean }>(), { showLayout: true })
 const emit = defineEmits<{ quality: [value: Settings['displayQuality']] }>()
+
+function selectQuality(value: Settings['displayQuality']) {
+  // Changing quality stops the stream synchronously. Only restart a view
+  // that was already running, from either settings surface.
+  const resume = screen.active && (screen.status === 'connecting' || screen.status === 'live') && value !== settings.displayQuality
+  settings.displayQuality = value
+  emit('quality', value)
+  if (resume) void startViewing()
+}
+
 const mode = computed({
   get: () => settings.displayControls,
   set: (value) => {
@@ -62,7 +73,7 @@ const qualities = [
       :class="settings.displayQuality === choice.value ? 'border-accent bg-accent-soft' : 'border-transparent bg-surface-2'"
       :disabled="choice.value === 'original' && !state.features.displayOriginal"
       :aria-pressed="settings.displayQuality === choice.value"
-      @click="emit('quality', choice.value)"
+      @click="selectQuality(choice.value)"
     >
       <span class="min-w-0 flex-1">
         <span class="block text-[15px] font-medium">{{ choice.label }}</span>

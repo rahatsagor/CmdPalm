@@ -34,6 +34,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Display now fits the trackpad beside the picture on smaller landscape phones and keeps screen access instructions scrollable in a short preview.
 - Settings keeps the selected controls in view on short screens and gives the Mac name and response time more space.
 - Reopening Settings no longer leaves extra network retry listeners running after the sheet closes.
+- The trackpad starts without waiting for the display and action editing tools to load.
 - Switching apps on the Mac no longer reloads the phone’s app list in the background. Apps and app pickers catch up once when you return.
 - Apps, pickers and Deck load Mac icons as they come into view instead of downloading the whole catalog up front.
 - Trackpads draw touch indicators once per frame without delaying pointer or gesture input.

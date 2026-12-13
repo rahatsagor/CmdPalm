@@ -1,3 +1,8 @@
+/** Plain deep copy; reactive proxies cannot go through structuredClone. */
+export function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
 /** Compare JSON values without depending on object property order. */
 export function equalJson(a: unknown, b: unknown): boolean {
   if (a === b) return true
