@@ -41,7 +41,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The pinned picture fits over the trackpad instead of covering the typing panel or Send. Its buttons line up in one row when space is tight.
 - Checking for displays no longer releases a held key or triggers an extra vibration.
 - Opening the fullscreen display turns off the microphone, cancels pending pastes and stops held controls on the tab it covers.
-- Tap to click now works by default in fullscreen. Use **Touch** to switch to view only. The smaller preview still needs **Tap display to click** in Display options.
+- Tap to click now works by default in fullscreen. Tap **Touch on** to switch to **View only**, which also keeps hardware keys on your device. The smaller preview still needs **Tap display to click** in Display options.
 - Double-tap an item to open it. In fullscreen, swipe to scroll, hold and lift to right-click, or hold and move to drag. Pinch and pan with two fingers to adjust only the picture.
 - Buffered frames no longer turn clicks back on while the video connection is interrupted.
 - Live video and HD text start connecting to the Mac without waiting for the browser to finish checking every network interface.

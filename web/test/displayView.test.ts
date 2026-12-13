@@ -11,6 +11,8 @@ let overlay: VueWrapper | undefined
 beforeEach(async () => {
   vi.useFakeTimers()
   vi.stubGlobal('WebSocket', FakeSocket)
+  vi.stubGlobal('RTCPeerConnection', PreviewPeer)
+  PreviewPeer.all = []
   vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')))
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
@@ -60,6 +62,7 @@ async function mountViewer(cached = false) {
   const Host = { setup: () => () => h(KeepAlive, null, { default: () => visible.value ? h(DisplayView) : h('div', 'Another page') }) }
   wrapper = mount(cached ? Host : DisplayView, { attachTo: document.querySelector('#mount')! })
   viewing.screen.displays = [{ id: 'primary', name: 'Test display', width: 1920, height: 1080, main: true }]
+  await viewing.startViewing()
   viewing.screen.status = 'live'
   await nextTick()
   return { view: wrapper.findComponent(DisplayView), visible }
@@ -71,11 +74,7 @@ function button(view: VueWrapper, label: string) {
 
 describe('display preferences while viewing', () => {
   it('restarts quality from either settings surface and keeps layout changes on the same stream', async () => {
-    PreviewPeer.all = []
-    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     const { view } = await mountViewer()
-    await viewing.startViewing()
-    viewing.screen.status = 'live'
     const { settings } = await import('../src/lib/settings')
     const { default: SettingsSheet } = await import('../src/components/SettingsSheet.vue')
     overlay = mount(SettingsSheet, { attachTo: document.body })
@@ -120,8 +119,6 @@ describe('display preferences while viewing', () => {
 
 describe('floating display', () => {
   async function pinDisplay() {
-    PreviewPeer.all = []
-    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     const { settings } = await import('../src/lib/settings')
     const { default: App } = await import('../src/App.vue')
     const { default: DisplayView } = await import('../src/views/DisplayView.vue')
@@ -384,7 +381,6 @@ describe('floating display', () => {
 
 describe('tapping the display', () => {
   it.each(['video', 'canvas'])('turns the fullscreen %s without changing streams or clicking the wrong Mac pixel', async (kind) => {
-    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     let resize!: ResizeObserverCallback
     vi.stubGlobal('ResizeObserver', class {
       constructor(cb: ResizeObserverCallback) { resize = cb }
@@ -392,9 +388,7 @@ describe('tapping the display', () => {
       disconnect() {}
     })
     const { view } = await mountViewer()
-    await viewing.startViewing()
     viewing.screen.original = kind === 'canvas'
-    viewing.screen.status = 'live'
     await nextTick()
     await view.get('[aria-label="Fullscreen display"]').trigger('click')
     const picture = view.get(kind).element as HTMLCanvasElement | HTMLVideoElement
@@ -447,14 +441,10 @@ describe('tapping the display', () => {
   })
 
   it('maps the visible picture and rejects margins, pans, pinches, interruptions and mid-tap rotation', async () => {
-    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     const socket = lastSocket()
     const { settings } = await import('../src/lib/settings')
     settings.displayTapToClick = true
     const { view } = await mountViewer()
-    await viewing.startViewing()
-    viewing.screen.status = 'live'
-    await nextTick()
     const video = view.get('video')
     const preview = video.element.parentElement!
     Object.defineProperties(video.element, { videoWidth: { configurable: true, value: 200 }, videoHeight: { value: 100 } })
@@ -497,12 +487,8 @@ describe('tapping the display', () => {
 
 describe('direct fullscreen touch', () => {
   async function touchViewer() {
-    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
     connection.state.features.displayTouch = true
     const { view } = await mountViewer()
-    await viewing.startViewing()
-    viewing.screen.status = 'live'
-    await nextTick()
     const press = (name: string) => view.get(`[aria-label="${name}"]`).trigger('click')
     await press('Fullscreen display')
     const video = view.get('video')
@@ -577,6 +563,35 @@ describe('direct fullscreen touch', () => {
     pointer('pointerup')
     vi.advanceTimersByTime(500)
     expect(events().map(m => m.op)).toEqual(['scrollStart', 'cancel'])
+  })
+
+  it('releases held hardware keys and keeps the keyboard and Pointer here local in view only', async () => {
+    const { installHardwareKeyboard } = await import('../src/lib/hardware')
+    installHardwareKeyboard()
+    const { view, press } = await touchViewer()
+    const region = view.get('[aria-label="Fullscreen Mac display"]')
+    const focus = region.get('button[aria-label="Move the Mac pointer to this display"]')
+    const key = { key: 'a', code: 'KeyA' }
+    const socket = lastSocket()
+    await region.trigger('keydown', key)
+    await press('Fullscreen touch')
+    expect(socket.sent.filter(m => m.t === 'key').map(m => m.down)).toEqual([true, false])
+    expect(focus.attributes('disabled')).toBeDefined()
+    const before = socket.sent.length
+    await region.trigger('keyup', key)
+    await region.trigger('keydown', key)
+    await region.trigger('keyup', key)
+    const caps = new KeyboardEvent('keyup', { key: 'CapsLock', code: 'CapsLock', bubbles: true })
+    Object.defineProperty(caps, 'getModifierState', { value: () => true })
+    region.element.dispatchEvent(caps)
+    await focus.trigger('click')
+    expect(socket.sent.slice(before)).toEqual([])
+
+    await press('Fullscreen touch')
+    await focus.trigger('click')
+    await region.trigger('keydown', key)
+    await region.trigger('keyup', key)
+    expect(socket.sent.slice(before)).toMatchObject([{ t: 'displayFocus' }, { t: 'key', down: true }, { t: 'key', down: false }])
   })
 
   it('never clicks through a gesture hint or completes a tap with another finger on the toolbar', async () => {

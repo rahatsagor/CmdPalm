@@ -9,6 +9,7 @@ import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { notify, state as connection } from '@/lib/connection'
 import { viewerFullscreen as fullView } from '@/lib/display'
 import { createDisplayContact, TAP_SLOP } from '@/lib/displayTouch'
+import { releaseHardwareKeys } from '@/lib/hardware'
 import { releaseAll } from '@/lib/input'
 import { activeTrackpad } from '@/lib/layout'
 import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing } from '@/lib/screen'
@@ -121,7 +122,7 @@ function showHint(text: string) {
 function toggleTouch() {
   if (touchUnavailable.value) { showHint(touchUnavailable.value); return }
   settings.fullscreenTouch = !settings.fullscreenTouch
-  if (!settings.fullscreenTouch) showHint('View only. Pinch to zoom and drag to pan.')
+  if (!settings.fullscreenTouch) showHint('View only. Keys stay on this device. Pinch to zoom and drag to pan.')
   else if (gestures.value) showHint('Swipe to scroll. Hold to right-click or drag. Use two fingers to pan and zoom.')
   else showHint('Tap the picture to click on the Mac.')
 }
@@ -253,6 +254,9 @@ function leaveFullscreen(restoreFocus = true) {
 function fullscreenChanged() { if (document.fullscreenElement !== displayArea.value) leaveFullscreen() }
 function fullscreenKeys(event: KeyboardEvent) {
   if (!fullView.value) return
+  // The hardware keyboard also forwards Caps Lock on keyup in some browsers.
+  if (!directTap.value) event.stopPropagation()
+  if (event.type === 'keyup') return
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leaveFullscreen() }
   else if (['Enter', ' ', 'Tab'].includes(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey && event.target instanceof Element && displayArea.value?.contains(event.target) && event.target.closest('button')) {
     // Explicitly focused viewer buttons use the browser's keyboard actions.
@@ -274,6 +278,7 @@ onMounted(() => {
   if (preview.value) observer.observe(preview.value)
   document.addEventListener('fullscreenchange', fullscreenChanged)
   addEventListener('keydown', fullscreenKeys, true)
+  addEventListener('keyup', fullscreenKeys, true)
   addEventListener('blur', resetGesture)
   activate()
 })
@@ -283,6 +288,7 @@ onBeforeUnmount(() => {
   leaveFullscreen(false); observer?.disconnect(); deactivateScreen()
   document.removeEventListener('fullscreenchange', fullscreenChanged)
   removeEventListener('keydown', fullscreenKeys, true)
+  removeEventListener('keyup', fullscreenKeys, true)
   removeEventListener('blur', resetGesture)
 })
 
@@ -292,7 +298,11 @@ function rotateDisplay(degrees: number) {
   rotation.value = (degrees + 360) % 360
   resetZoom()
 }
-watch([directTap, gestures], () => { resetGesture(); clearFeedback() }, { flush: 'sync' })
+watch([directTap, gestures], ([enabled]) => {
+  resetGesture()
+  clearFeedback()
+  if (fullView.value && !enabled) releaseHardwareKeys()
+}, { flush: 'sync' })
 watch(() => [settings.displayId, settings.displayQuality], () => { stopViewing(); resetZoom() }, { flush: 'sync' })
 watch(() => screen.status, (status) => {
   if (status !== 'live') resetZoom()
@@ -461,7 +471,7 @@ function down(event: PointerEvent) {
   if (pointers.size) contact.cancel()
   else if (point && directTap.value) contact.begin(event, point, gestures.value)
   else if (point && fullView.value && !screen.message) {
-    showHint(touchUnavailable.value || 'Turn on Touch below to control the Mac.')
+    showHint(touchUnavailable.value || 'Tap View only below to turn Mac control back on.')
   }
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
@@ -695,16 +705,16 @@ function up(event: PointerEvent) {
             aria-label="Fullscreen touch"
             :aria-pressed="directTap"
             :disabled="!!screen.message"
-            :title="touchUnavailable || (directTap ? 'Switch to view only' : 'Control the Mac by touch')"
+            :title="touchUnavailable || (directTap ? 'Switch to view only' : 'Enable touch and keyboard control')"
             @click="toggleTouch"
           >
             <Hand v-if="directTap" :size="16" /><Eye v-else :size="16" />
-            {{ touchUnavailable ? 'View only' : directTap ? 'Touch on' : 'Touch off' }}
+            {{ directTap ? 'Touch on' : 'View only' }}
           </button>
           <button
             type="button"
             class="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-black/70 px-2.5 text-[12px] text-white disabled:opacity-40"
-            :disabled="!connection.features.permission || !!screen.message"
+            :disabled="fullView ? !directTap : !connection.features.permission || !!screen.message"
             aria-label="Move the Mac pointer to this display"
             title="Move the Mac pointer to this display"
             @click="focusDisplay"

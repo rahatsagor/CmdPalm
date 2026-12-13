@@ -194,8 +194,10 @@ landscape while viewing. Hidden navigation must remain inaccessible, and
 normal controls must work again after Exit or Stop.
 Start from default settings, not a preconfigured preview. Check that a tap
 on the live picture clicks only in fullscreen, including from the pinned
-card. Switch Touch off, reenter fullscreen, and verify it stays off without
-changing the preview setting. With Accessibility off, check the guidance.
+card. Switch to View only while holding a hardware key. Check that the key
+releases, further keys stay local and Pointer here is disabled. Reenter
+fullscreen and verify it stays in View only without changing the preview
+setting. With Accessibility off, check the guidance.
 With the phone upright, turn the fullscreen picture both ways. Check that the
 whole image fits, taps still hit the right pixels, black bars ignore taps,
 and pinch and pan follow your fingers. Fit keeps the angle; tapping the angle

@@ -111,9 +111,11 @@ pan and zoom the picture on your phone. With a mouse or pen, drag directly.
 These are Mac pointer and scroll events, not a native touchscreen. They
 require Accessibility permission on the Mac.
 
-Tap **Touch** to switch to view only and pan a zoomed picture with one
-finger. CmdPalm remembers that choice separately from **Tap display to
-click**, which enables clicks on the smaller Display preview.
+Tap **Touch on** to switch to **View only** and pan a zoomed picture with
+one finger. In this mode, **Pointer here** is disabled and an attached
+keyboard stays local. Tap **View only** to control the Mac again.
+CmdPalm remembers that choice separately from **Tap display to click**,
+which enables clicks on the smaller Display preview.
 Going fullscreen cancels dictation, so tap Stop first to keep the final words.
 Closing the preview stops sharing. Backgrounding the phone app or pausing, locking or sleeping
 the Mac ends viewing. Audio continues to play on the Mac.
