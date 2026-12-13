@@ -541,6 +541,25 @@ describe('stale build reload guard', () => {
     expect(reloadSpy).not.toHaveBeenCalled()
   })
 
+  it('releases the online retry handler when a lazy sheet closes', async () => {
+    const { mount, flushPromises } = await import('@vue/test-utils')
+    const { lazy } = await import('@/lib/reload')
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    try {
+      const Sheet = lazy(async () => ({ render: () => 'Settings' }))
+      const view = mount(Sheet)
+      await flushPromises()
+      const retry = add.mock.calls.find(([type]) => type === 'online')?.[1]
+      expect(retry).toBeTypeOf('function')
+      view.unmount()
+      expect(remove).toHaveBeenCalledWith('online', retry)
+    } finally {
+      add.mockRestore()
+      remove.mockRestore()
+    }
+  })
+
   it('recovers a selected lazy view when the Mac reconnects or when the person taps Try again', async () => {
     const { mount, flushPromises } = await import('@vue/test-utils')
     const { h, nextTick } = await import('vue')

@@ -2,7 +2,7 @@
 // build's lazily loaded files, which the Mac no longer serves. Reloading picks
 // up the new build; the guards keep a broken setup from reloading in a loop.
 
-import { defineAsyncComponent, defineComponent, h, ref, watch, type Component } from 'vue'
+import { defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { state } from './connection'
 
 const KEY = 'cmdpalm.reloadedAt'
@@ -109,21 +109,15 @@ export function lazy(loader: () => Promise<Component | { default: Component }>) 
   let inner = makeInner()
   let currentAttempt = 0
 
-  watch(
-    () => state.status,
-    (status) => {
-      if (status === 'connected' && failed) bump()
-    },
-  )
-  if (typeof window !== 'undefined') {
-    window.addEventListener('online', () => {
-      if (failed) bump()
-    })
-  }
-
   return defineComponent({
     inheritAttrs: false,
     setup(_props, { attrs, slots }) {
+      // Settings can open and close many times during one connection.
+      // Only mounted views need to listen for their next retry.
+      const recover = () => { if (failed) bump() }
+      watch(() => state.status, status => { if (status === 'connected') recover() })
+      onMounted(() => window.addEventListener('online', recover))
+      onBeforeUnmount(() => window.removeEventListener('online', recover))
       return () => {
         if (attempt.value !== currentAttempt) {
           currentAttempt = attempt.value

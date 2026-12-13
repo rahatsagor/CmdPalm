@@ -33,6 +33,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Media puts playback and volume beside the other controls in landscape. On a short portrait screen, you can reach the brightness and backlight buttons without scrolling. The volume slider shows a percentage.
 - Display now fits the trackpad beside the picture on smaller landscape phones and keeps screen access instructions scrollable in a short preview.
 - Settings keeps the selected controls in view on short screens and gives the Mac name and response time more space.
+- Reopening Settings no longer leaves extra network retry listeners running after the sheet closes.
 - Switching apps on the Mac no longer reloads the phone’s app list in the background. Apps and app pickers catch up once when you return.
 - Apps, pickers and Deck load Mac icons as they come into view instead of downloading the whole catalog up front.
 - Trackpads draw touch indicators once per frame without delaying pointer or gesture input.
