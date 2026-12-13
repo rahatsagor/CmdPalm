@@ -102,6 +102,10 @@ struct InputTarget {
 }
 
 impl Active {
+    fn lease_current(&self) -> bool {
+        self.alive.elapsed() < LEASE
+    }
+
     fn replace_target(&mut self, shared: &Shared, display_id: Option<u32>) {
         if let Some(target) = self.target.take() {
             target.retired.store(true, Ordering::Release);
@@ -447,7 +451,11 @@ impl DisplayHub {
 
     pub(crate) fn alive(&self, session: u64, request: u32) {
         let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(active) = active.as_mut().filter(|a| a.session == session && a.request == request) {
+        // The transport can still be finishing a send when the lease expires.
+        // A delayed heartbeat must not revive it before its next check.
+        if let Some(active) =
+            active.as_mut().filter(|a| a.session == session && a.request == request && a.lease_current())
+        {
             active.alive = Instant::now();
         }
     }
@@ -474,7 +482,7 @@ impl DisplayHub {
         let cancel = op == DisplayOp::Cancel || !(shared.permission)();
         let mut guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
         let Some(active) = guard.as_mut().filter(|a| a.session == session && a.request == request) else { return };
-        if cancel || active.alive.elapsed() >= LEASE {
+        if cancel || !active.lease_current() {
             active.interrupt_input(shared);
             return;
         }
@@ -544,7 +552,7 @@ impl DisplayHub {
         }
         let guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
         let Some(active) =
-            guard.as_ref().filter(|a| a.session == session && a.generation == generation && a.alive.elapsed() <= LEASE)
+            guard.as_ref().filter(|a| a.session == session && a.generation == generation && a.lease_current())
         else {
             return false;
         };
@@ -914,7 +922,7 @@ async fn run(
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .as_ref()
-            .is_some_and(|a| a.generation == generation && a.alive.elapsed() <= LEASE);
+            .is_some_and(|a| a.generation == generation && a.lease_current());
         if !alive {
             return Err("Viewing stopped because the phone is no longer active.".into());
         }
@@ -1141,6 +1149,28 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_heartbeat_cannot_revive_a_view_waiting_for_transport_cleanup() {
+        let hub = DisplayHub::default();
+        let expired = Instant::now() - LEASE;
+        *hub.active.lock().unwrap() = Some(Active {
+            session: 1,
+            request: 2,
+            generation: 3,
+            original: false,
+            alive: expired,
+            frames: mpsc::channel(2).0,
+            latest: Arc::default(),
+            cancel: watch::channel(false).0,
+            stopped: Arc::default(),
+            needs_keyframe: Arc::default(),
+            target: None,
+        });
+        hub.alive(1, 2);
+        assert_eq!(hub.active.lock().unwrap().as_ref().unwrap().alive, expired);
+    }
+
     #[test]
     fn internal_errors_are_friendly_not_raw() {
         let message = internal("ICE agent: socket 10.0.0.2:5000 reset");

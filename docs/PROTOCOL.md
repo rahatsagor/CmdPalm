@@ -356,7 +356,7 @@ and disconnect invalidate them. A request never starts capture automatically.
 | `displayAccessRequest` | `id` | Request native approval when `features.displayRequests` is true. |
 | `displayAccessCancel` | `id` | Cancel this session's matching pending request. |
 | `displayStart` | `id`, `displayId`, `quality`, `sdp`, optional `patches` | Start a WebRTC offer with exactly one media section; SDP is limited to 64 KiB. `auto`, `battery`, and `sharp` use a receive-only video transceiver. `original` requires `features.displayOriginal` and uses only a data section. The display must have appeared in this session's latest list. |
-| `displayAlive` | `id` | Renew the active viewing lease every second while visible. The Mac ends it after four seconds without a renewal. |
+| `displayAlive` | `id` | Renew the active viewing lease every second while visible. After four seconds without a renewal it expires. A late renewal cannot restart it. |
 | `displayStop` | `id` | Stop only the matching viewer owned by this session. |
 | `displayFocus` | `id` | Move the pointer to the active display. Also requires Accessibility. Selecting a display does not move the pointer. |
 | `displayTap` | `id`, `x`, `y` | With `features.displayTap`, post a left click. Nearby taps within the Mac's double-click interval count as a double-click. |
