@@ -146,7 +146,7 @@ function clearFeedback() {
   touchHint.value = ''
 }
 
-const wide = computed(() => size.width >= 640 && size.width > size.height * 1.3)
+const wide = computed(() => size.width >= (settings.displayControls === 'trackpad' ? 440 : 640) && size.width > size.height * 1.3)
 const display = computed(selectedDisplay)
 const previewLength = computed(() => {
   const available = wide.value ? size.width : size.height
@@ -155,7 +155,8 @@ const previewLength = computed(() => {
 })
 const previewStyle = computed(() => settings.displayControls === 'view' ? { flex: '1 1 0%' } : { flex: `0 0 ${previewLength.value}px` })
 const controlsHeight = computed(() => wide.value ? size.height : Math.max(0, size.height - previewLength.value - 8))
-const compactPreview = computed(() => !fullView.value && settings.displayControls !== 'view' && (wide.value ? size.height : previewLength.value) < 140)
+const compactPreview = computed(() => !fullView.value && settings.displayControls !== 'view'
+  && (wide.value ? size.height < 140 || previewLength.value < 200 : previewLength.value < 140))
 const media = reactive({ width: 0, height: 0 })
 const previewSize = reactive({ width: 0, height: 0 })
 const orientedSize = computed(() => sideways.value ? { width: media.height, height: media.width } : media)
@@ -630,8 +631,8 @@ function up(event: PointerEvent) {
              retarget taps near its edges to the closest toolbar button. -->
         <div
           ref="preview"
-          class="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden"
-          :class="directTap && live && 'cursor-crosshair'"
+          class="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+          :class="{ 'touch-none': live, 'cursor-crosshair': directTap }"
           @pointerdown="down"
           @pointermove="move"
           @pointerup="up"
@@ -663,8 +664,8 @@ function up(event: PointerEvent) {
           :style="mediaStyle"
           @load="clampPan"
         />
-        <div v-if="!live && !floating" class="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto px-5 py-3 text-center text-[#d7dce2]" role="status" aria-live="polite">
-          <Monitor :size="28" :class="{ 'animate-pulse': screen.status === 'connecting' || screen.status === 'loading' }" class="shrink-0 opacity-50" aria-hidden="true" />
+        <div v-if="!live && !floating" class="absolute inset-0 flex flex-col items-center justify-center-safe gap-3 overflow-y-auto px-5 py-2 text-center text-[#d7dce2] *:shrink-0" role="status" aria-live="polite">
+          <Monitor v-if="!compactPreview" :size="28" :class="{ 'animate-pulse': screen.status === 'connecting' || screen.status === 'loading' }" class="opacity-50" aria-hidden="true" />
           <p class="max-w-sm text-[13px] leading-relaxed">{{ placeholder }}</p>
           <template v-if="screen.canRequest && connection.status === 'connected' && !connection.paused">
             <button type="button" class="min-h-11 rounded-full bg-accent px-4 text-[13px] font-semibold text-accent-text disabled:opacity-50" :disabled="screen.accessState === 'pending'" @click="requestScreenAccess">{{ screen.accessState === 'pending' ? 'Waiting for the Mac…' : 'Ask Mac to allow viewing' }}</button>
@@ -754,7 +755,7 @@ function up(event: PointerEvent) {
       </div>
 
       <TrackpadSurface v-if="!floating && settings.displayControls === 'trackpad'" class="min-h-0 min-w-0 flex-1" :edge="!wide || settings.scrollStripSide === 'right'">
-        <ScrollRail v-if="settings.scrollStrip !== 'off'" />
+        <ScrollRail v-if="settings.scrollStrip !== 'off' && controlsHeight >= 70" />
       </TrackpadSurface>
       <KeyboardView v-else-if="!floating && settings.displayControls === 'keyboard'" embedded :compact="controlsHeight < 240" class="min-h-0 min-w-0 flex-1" />
     </div>
