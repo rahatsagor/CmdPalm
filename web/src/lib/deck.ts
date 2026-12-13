@@ -3,12 +3,14 @@
 
 import { reactive, watch } from 'vue'
 import { notify, onMessage, send, state } from './connection'
-import { MEDIA, SYSTEM } from './actions'
+import { ACTION_LIMITS } from './actions'
 import { Key } from './keys'
 import { equalJson } from './value'
 import { Mod, type Action, type Deck, type DeckPage, type Tile } from './protocol'
 
-export const LIMITS = { pages: 24, tiles: 64, label: 80, text: 4096, name: 512, steps: 64, depth: 3, delayMs: 10_000,
+export { actionProblem } from './actions'
+
+export const LIMITS = { pages: 24, tiles: 64, label: 80, ...ACTION_LIMITS,
   // The whole deck as compact JSON; matches the Mac's MAX_DECK_BYTES.
   bytes: 1024 * 1024 - 4 * 1024 }
 
@@ -18,56 +20,6 @@ export function newId(prefix = 't'): string {
 }
 
 const encoder = new TextEncoder()
-/** The Mac limits text by its UTF-8 size. */
-const tooLong = (text: string, limit = LIMITS.text) => encoder.encode(text).length > limit
-
-/** Returns a problem with the action, or '' when it can be saved. */
-export function actionProblem(action: Action, depth = 0): string {
-  if (!action || typeof action !== 'object') return 'Choose an action.'
-  switch (action.kind) {
-    case 'keys':
-      if (!Number.isInteger(action.code) || action.code < 0 || action.code > 0xff) return 'Pick a key.'
-      if (action.char !== undefined && (typeof action.char !== 'string' || tooLong(action.char, 16))) return 'Choose a valid shortcut character.'
-      return !Number.isInteger(action.mods) || action.mods < 0 || action.mods > 0xffff || (action.mods & ~0x1f) !== 0 ? 'Choose valid modifiers.' : ''
-    case 'text':
-      if (typeof action.text !== 'string' || !action.text) return 'Enter the text to type.'
-      if (action.enter !== undefined && typeof action.enter !== 'boolean') return 'Choose whether to press Return.'
-      return tooLong(action.text) ? 'The text is too long.' : ''
-    case 'shell':
-      if (typeof action.command !== 'string' || !action.command.trim()) return 'Enter a command.'
-      return tooLong(action.command) ? 'The command is too long.' : ''
-    case 'url':
-      if (typeof action.url !== 'string') return 'Enter a full link.'
-      if (tooLong(action.url)) return 'The link is too long.'
-      return /^[a-z][\w+.-]*:\S+/i.test(action.url.trim()) ? '' : 'Enter a full link, like https://example.com.'
-    case 'app':
-      return typeof action.id === 'string' && action.id && !tooLong(action.id, LIMITS.name) && (action.op === undefined || ['open', 'toggle', 'hide', 'quit'].includes(action.op)) ? '' : 'Choose an app.'
-    case 'shortcut':
-      if (typeof action.name !== 'string' || !action.name.trim()) return 'Enter the name of a shortcut from the Shortcuts app.'
-      return tooLong(action.name, LIMITS.name) ? 'The shortcut name is too long.' : ''
-    case 'delay':
-      return Number.isInteger(action.ms) && action.ms >= 0 && action.ms <= LIMITS.delayMs ? '' : 'Waits are limited to 10 seconds.'
-    case 'mouse':
-      return ['left', 'right', 'middle', 'back', 'forward'].includes(action.button) && Number.isInteger(action.clicks ?? 1) && (action.clicks ?? 1) >= 1 && (action.clicks ?? 1) <= 3 ? '' : 'Use one to three clicks and a mouse button.'
-    case 'sequence': {
-      if (!Array.isArray(action.steps)) return 'Add at least one step.'
-      if (depth >= LIMITS.depth - 1 && action.steps.some((s) => s.kind === 'sequence')) return 'Sequences can only be nested a few levels deep.'
-      if (action.steps.length === 0) return 'Add at least one step.'
-      if (action.steps.length > LIMITS.steps) return `Sequences are limited to ${LIMITS.steps} steps.`
-      for (const [i, step] of action.steps.entries()) {
-        const problem = actionProblem(step, depth + 1)
-        if (problem) return `Step ${i + 1}: ${problem}`
-      }
-      return ''
-    }
-    case 'media':
-      return Object.hasOwn(MEDIA, action.key) ? '' : 'Choose a media key.'
-    case 'system':
-      return Object.hasOwn(SYSTEM, action.name) ? '' : 'Choose a Mac action.'
-    default:
-      return 'Choose an action supported by this version of CmdPalm.'
-  }
-}
 
 /** Plain deep copy; reactive proxies cannot go through structuredClone. */
 export function clone<T>(value: T): T {

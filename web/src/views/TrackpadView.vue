@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import ClickBar from '@/components/ClickBar.vue'
 import Composer from '@/components/Composer.vue'
 import ModifierStrip from '@/components/ModifierStrip.vue'
+import QuickActions from '@/components/QuickActions.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { send, state } from '@/lib/connection'
@@ -79,20 +80,23 @@ async function toggleTyping() {
         </button>
       </ModifierStrip>
 
-      <TrackpadSurface class="min-h-0 min-w-0 flex-1" :edge="atEdge" @pointerdown.capture="touched = true">
-        <ScrollRail v-if="settings.scrollStrip !== 'off'" />
-        <div
-          v-if="!touched && !typing"
-          class="pointer-events-none absolute inset-0 grid place-items-center px-10 text-center text-[13px] leading-relaxed text-muted transition-opacity"
-        >
-          <p>
-            One finger moves the pointer · Two fingers scroll<br />
-            <template v-if="settings.tapToClick">Tap to click<span v-if="settings.twoFingerTapRightClick"> · </span></template>
-            <template v-if="settings.twoFingerTapRightClick">Two-finger tap to right-click</template>
-            <template v-if="!settings.tapToClick && !settings.twoFingerTapRightClick && settings.clickButtons">Use the Click and Right-click buttons</template>
-          </p>
-        </div>
-      </TrackpadSurface>
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 [container:pad_/_size]">
+        <QuickActions v-if="settings.showQuickActions && !typing" />
+        <TrackpadSurface class="min-h-0 w-auto! min-w-0 flex-1" :edge="atEdge" @pointerdown.capture="touched = true">
+          <ScrollRail v-if="settings.scrollStrip !== 'off'" />
+          <div
+            v-if="!touched && !typing"
+            class="pointer-events-none absolute inset-0 grid place-items-center px-10 text-center text-[13px] leading-relaxed text-muted transition-opacity"
+          >
+            <p>
+              One finger moves the pointer · Two fingers scroll<br />
+              <template v-if="settings.tapToClick">Tap to click<span v-if="settings.twoFingerTapRightClick"> · </span></template>
+              <template v-if="settings.twoFingerTapRightClick">Two-finger tap to right-click</template>
+              <template v-if="!settings.tapToClick && !settings.twoFingerTapRightClick && settings.clickButtons">Use the Click and Right-click buttons</template>
+            </p>
+          </div>
+        </TrackpadSurface>
+      </div>
 
       <div v-if="showClickRow" class="flex min-w-0 shrink-0 gap-1.5" :class="layout.compact && 'flex-col'">
         <ClickBar v-if="settings.clickButtons" class="min-h-0 flex-1" :vertical="layout.compact" />

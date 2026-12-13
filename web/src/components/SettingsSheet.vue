@@ -32,6 +32,7 @@ import { wakeLockSupported } from '@/lib/wakeLock'
 import { voiceSupported } from '@/lib/voice'
 import ActionEditor from './ActionEditor.vue'
 import DisplayPreferences from './DisplayPreferences.vue'
+import QuickActionSettings from './QuickActionSettings.vue'
 import RangeRow from './RangeRow.vue'
 import Segmented from './Segmented.vue'
 import Sheet from './Sheet.vue'
@@ -194,6 +195,14 @@ const times = (v: number) => `${v.toFixed(1)}×`
               label="Show click buttons"
               hint="Click and Right-click buttons under the trackpad. Hold one and move another finger to drag."
             />
+            <Toggle
+              v-model="settings.showQuickActions"
+              label="Quick Actions"
+              :hint="settings.showQuickActions
+                ? 'Tap a shortcut to edit it. The row hides while typing or when space is tight.'
+                : 'Show up to five shortcuts above the trackpad.'"
+            />
+            <QuickActionSettings v-if="settings.showQuickActions" />
           </section>
           <h3 class="section">Pointer & dragging</h3>
           <section class="card">

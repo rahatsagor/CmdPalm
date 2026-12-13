@@ -206,6 +206,11 @@ With the card pinned, open the typing panel on Trackpad and in Keyboard →
 Type. Turn Live off. Check that you can reach the field, Send and each card
 button with the phone keyboard open, including in a short viewport. Drag to
 both ends of the pad and rotate the phone without restarting the stream.
+Enable Quick Actions in Trackpad settings, add and reorder a shortcut and
+reload. Check that the row stays above the pad and clear of the pinned card,
+and disappears while typing. The synthetic host does not show a real pointer
+ring; on a Mac, check that Find My Pointer follows the cursor across displays
+and fades without taking focus or blocking clicks.
 
 For capture lifecycle changes, overlap display-list refreshes with monitor
 change notifications while a view is active. Also stop a capture while it is

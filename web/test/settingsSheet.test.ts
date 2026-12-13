@@ -43,6 +43,57 @@ async function settings() {
 }
 
 describe('settings feature tabs', () => {
+  it('adds, reorders, renames and removes Quick Actions without running them or changing the shared Deck', async () => {
+    const deck = JSON.stringify(connection.state.deck)
+    await settings()
+    await click('Quick Actions')
+    const named = (name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+    await click('Add quick action')
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="New action"]')!
+    await click('Run Shortcut')
+    expect(button('Save', dialog).disabled).toBe(true)
+    await click('Media & sound')
+    await click('Volume Up')
+    const label = dialog.querySelector('input')!
+    label.value = ' Louder '
+    label.dispatchEvent(new Event('input', { bubbles: true }))
+    await click('Save')
+    expect(prefs.settings.quickActions.at(-1)).toEqual({ label: 'Louder', action: { kind: 'media', key: 'volumeUp' } })
+    expect(document.querySelector('[role="tabpanel"]')!.textContent).not.toContain('Add quick action')
+    named('Move Louder up').click()
+    await nextTick()
+    expect(prefs.settings.quickActions.at(-2)?.label).toBe('Louder')
+    named('Edit Louder').click()
+    await nextTick()
+    await click('Mute')
+    document.querySelector<HTMLButtonElement>('[aria-label="Edit action"] [aria-label="Close"]')!.click()
+    await nextTick()
+    expect(prefs.settings.quickActions.at(-2)?.action).toEqual({ kind: 'media', key: 'volumeUp' })
+    named('Edit Copy').click()
+    await nextTick()
+    named('Remove quick action').click()
+    await nextTick()
+    await click('Quick Actions')
+    expect(prefs.settings.showQuickActions).toBe(false)
+    vi.advanceTimersByTime(200)
+    const stored = JSON.parse(localStorage.getItem('cmdpalm.settings')!)
+    expect(stored.quickActions.map((item: { action: { name?: string; key?: string } }) => item.action.name ?? item.action.key)).toEqual(['paste', 'undo', 'volumeUp', 'spotlight'])
+    expect(JSON.stringify(connection.state.deck)).toBe(deck)
+    expect(lastSocket().sent.some(m => m.t === 'action' || m.t === 'deckSave')).toBe(false)
+  })
+
+  it('does not overwrite a replacement shortcut if settings changed with an editor open', async () => {
+    prefs.settings.showQuickActions = true
+    await settings()
+    document.querySelector<HTMLButtonElement>('button[aria-label="Edit Copy"]')!.click()
+    await nextTick()
+    prefs.settings.quickActions = [{ label: 'Next', action: { kind: 'media', key: 'next' } }]
+    await nextTick()
+    expect(button('Save').disabled).toBe(true)
+    expect(document.querySelector('[aria-label="Remove quick action"]')).toBeNull()
+    expect(prefs.settings.quickActions[0]?.label).toBe('Next')
+  })
+
   it('keeps Mac details above the feature tabs, device actions below, and edits saved between tabs', async () => {
     connection.state.latency = 8
     await settings()

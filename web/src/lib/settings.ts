@@ -1,8 +1,24 @@
 import { reactive, watch } from 'vue'
+import { actionProblem } from './actions'
 import type { Action, TextMode } from './protocol'
 
 export type GestureSlot = 'left' | 'right' | 'up' | 'down' | 'tap' | 'pinchIn' | 'pinchOut'
 export type GestureMap = Record<GestureSlot, Action | null>
+
+export interface QuickAction {
+  label: string
+  action: Action
+}
+
+export const QUICK_LIMITS = { count: 5, label: 24 }
+export const QUICK_KINDS: Action['kind'][] = ['system', 'keys', 'media', 'app', 'shortcut', 'mouse']
+
+function isQuickAction(value: unknown): value is QuickAction {
+  if (!value || typeof value !== 'object') return false
+  const { label, action } = value as QuickAction
+  return typeof label === 'string' && label.length <= QUICK_LIMITS.label
+    && !!action && QUICK_KINDS.includes(action.kind) && !actionProblem(action)
+}
 
 export interface Settings {
   version: 1
@@ -14,6 +30,8 @@ export interface Settings {
   tapAndDrag: boolean
   dragLock: boolean
   clickButtons: boolean
+  showQuickActions: boolean
+  quickActions: QuickAction[]
   scrollSpeed: number
   naturalScroll: boolean
   momentum: boolean
@@ -77,6 +95,13 @@ export function defaultSettings(): Settings {
     tapAndDrag: true,
     dragLock: false,
     clickButtons: true,
+    showQuickActions: false,
+    quickActions: [
+      { label: '', action: sys('copy') },
+      { label: '', action: sys('paste') },
+      { label: '', action: sys('undo') },
+      { label: '', action: sys('spotlight') },
+    ],
     scrollSpeed: 1,
     naturalScroll: true,
     momentum: true,
@@ -174,6 +199,13 @@ export function migrate(raw: unknown): Settings {
     const fallback = defaults[key]
     if (value === undefined || typeof value !== typeof fallback) continue
     if (CHOICES[key] && !CHOICES[key].includes(value as string)) continue
+    if (key === 'quickActions') {
+      if (Array.isArray(value)) {
+        const buttons = value.slice(0, QUICK_LIMITS.count).filter(isQuickAction)
+        if (buttons.length) out.quickActions = buttons.map(({ label, action }) => ({ label, action }))
+      }
+      continue
+    }
     if (fallback !== null && typeof fallback === 'object') {
       // Gesture maps: keep known slots only.
       if (value === null) continue

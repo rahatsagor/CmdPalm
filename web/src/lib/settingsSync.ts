@@ -3,13 +3,13 @@
 // primary store; the Mac's copy is applied only when it is newer.
 
 import { reactive, watch } from 'vue'
-import { ACTION_KINDS } from './actions'
+import { ACTION_KINDS, actionProblem } from './actions'
 import { notify, onMessage, send, state } from './connection'
 import { keyboards, LIMITS, migrateKeyboards, presets, sanitizeBoard, type CustomKeyboard } from './customKeyboards'
-import { actionProblem } from './deck'
 import { token } from './device'
 import type { Action, SavedSettings, ServerMessage, SettingsSource } from './protocol'
 import { defaultSettings, migrate, settings, type GestureMap, type GestureSlot, type Settings } from './settings'
+import { equalJson } from './value'
 
 /**
  * Never saved on the Mac or copied from another device: the name the Mac knows
@@ -31,6 +31,10 @@ export const COPY_CATEGORIES = [
   {
     id: 'trackpad', label: 'Trackpad', hint: 'Pointer, clicks and scrolling',
     keys: ['pointerSpeed', 'pointerAcceleration', 'tapToClick', 'twoFingerTapRightClick', 'longPress', 'tapAndDrag', 'dragLock', 'clickButtons', 'scrollSpeed', 'naturalScroll', 'momentum', 'scrollStrip', 'scrollStripSide', 'scrollStripWidth', 'scrollStripEdge', 'scrollHold', 'showTouches'],
+  },
+  {
+    id: 'quickActions', label: 'Quick Actions', hint: 'Trackpad shortcuts and their order',
+    keys: ['showQuickActions', 'quickActions'],
   },
   {
     id: 'gestures', label: 'Gestures', hint: 'Pinch, rotate and finger gestures',
@@ -88,11 +92,16 @@ function fnv1a(text: string): number {
   return hash >>> 0
 }
 
-// The built-in keyboards get fresh random ids until first edited, so ids alone
-// never count as a change.
-const signature = (payload: SyncedSettings) => fnv1a(JSON.stringify(payload.settings) + JSON.stringify(
-  payload.keyboards.map((board) => ({ ...board, id: undefined, keys: board.keys.map((key) => ({ ...key, id: undefined })) })),
-))
+const starterActions = defaultSettings().quickActions
+function signature(payload: SyncedSettings) {
+  // An upgrade alone must not look like a local edit and overwrite newer Mac settings.
+  const { showQuickActions, quickActions, ...previous } = payload.settings
+  const prefs = !showQuickActions && equalJson(quickActions, starterActions) ? previous : payload.settings
+  // The built-in keyboards get fresh random ids until first edited.
+  return fnv1a(JSON.stringify(prefs) + JSON.stringify(
+    payload.keyboards.map((board) => ({ ...board, id: undefined, keys: board.keys.map((key) => ({ ...key, id: undefined })) })),
+  ))
+}
 
 interface Meta {
   /** When the person last changed a synced setting here, or 0 if never. */

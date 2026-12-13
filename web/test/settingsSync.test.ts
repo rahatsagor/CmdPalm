@@ -264,6 +264,20 @@ describe('copying from another device', () => {
     expect(saves(socket)).toHaveLength(0)
   })
 
+  it('copies the ordered Quick Actions separately from the rest of the trackpad settings', async () => {
+    const socket = connect()
+    const quickActions = [
+      { label: 'Finder', action: { kind: 'app', id: 'com.apple.finder', op: 'open' } },
+      { label: '', action: { kind: 'system', name: 'findPointer' } },
+    ]
+    const result = await preview(socket, { showQuickActions: true, quickActions, pointerSpeed: 4 })
+    expect(prefs.settings.showQuickActions).toBe(false)
+    expect(sync.copyFrom(result, { categories: ['quickActions'], keyboards: [] })).toBe(true)
+    expect(prefs.settings.quickActions).toEqual(quickActions)
+    expect(prefs.settings.pointerSpeed).toBe(prefs.defaultSettings().pointerSpeed)
+    expect(saves(socket)[0]).toMatchObject({ settings: { settings: { quickActions, showQuickActions: true } } })
+  })
+
   it('copies only checked settings, keeps newer missing preferences and saves as this device’s own', async () => {
     const socket = connect()
     prefs.settings.keepAwake = false

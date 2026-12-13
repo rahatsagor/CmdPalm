@@ -35,6 +35,76 @@ const readerClick = (el: Element) => el.dispatchEvent(new MouseEvent('click', { 
 const enter = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
 
 describe('controls used without touch', () => {
+  it('runs a Quick Action once without a tab switch, and prevents input behind the viewer or during a pause or reconnect', async () => {
+    const socket = connect()
+    const { default: TrackpadView } = await import('../src/views/TrackpadView.vue')
+    const { settings } = await import('../src/lib/settings')
+    const { viewerFullscreen } = await import('../src/lib/display')
+    const action = { kind: 'keys' as const, code: 0x11, mods: 1, char: 't' }
+    settings.quickActions = [{ label: 'New tab', action }, { label: '', action: { kind: 'system', name: 'copy' } }]
+    const view = mount(TrackpadView, { attachTo: document.body })
+    const row = '[aria-label="Quick Actions"]'
+    const pad = view.get('.trackpad').element
+    expect(view.find(row).exists()).toBe(false)
+    settings.showQuickActions = true
+    await view.vm.$nextTick()
+    expect(view.get(row).findAll('button').map(b => b.text())).toEqual(['New tab', 'Copy'])
+    readerClick(view.get(`${row} button`).element)
+    expect(settings.tab).toBe('trackpad')
+    expect(view.get('.trackpad').element).toBe(pad)
+    await view.get('[aria-label="Type on the Mac"]').trigger('click')
+    expect(view.find(row).exists()).toBe(false)
+    await view.findAll('button').find(b => b.text() === 'Hide typing')!.trigger('click')
+    const button = view.get(`${row} button`)
+    viewerFullscreen.value = true
+    readerClick(button.element)
+    viewerFullscreen.value = false
+    socket.receive({ t: 'features', features: { ...welcome.features, permission: false } })
+    readerClick(button.element)
+    socket.receive({ t: 'features', features: welcome.features })
+    socket.receive({ t: 'paused', paused: true })
+    readerClick(button.element)
+    socket.receive({ t: 'paused', paused: false })
+    socket.drop()
+    await view.vm.$nextTick()
+    expect(button.attributes('disabled')).toBeDefined()
+    readerClick(button.element)
+    expect(socket.sent.filter(m => m.t === 'action')).toEqual([{ t: 'action', action, id: expect.any(Number) }])
+  })
+
+  it('keeps repeatable controls responsive while a Mac Shortcut is pending and allows retry after failure', async () => {
+    const socket = connect()
+    const { default: QuickActions } = await import('../src/components/QuickActions.vue')
+    const { settings } = await import('../src/lib/settings')
+    settings.showQuickActions = true
+    settings.quickActions = [
+      { label: '', action: { kind: 'shortcut', name: 'Focus' } },
+      { label: '', action: { kind: 'media', key: 'volumeDown' } },
+    ]
+    const view = mount(QuickActions, { attachTo: document.body })
+    const shortcut = view.get('button:first-child')
+    const volume = view.get('button:last-child')
+    expect(shortcut.text()).toBe('Focus')
+    readerClick(shortcut.element)
+    readerClick(shortcut.element)
+    readerClick(volume.element)
+    readerClick(volume.element)
+    await view.vm.$nextTick()
+    const sent = socket.sent.filter(m => m.t === 'action')
+    expect(sent.map(m => m.action)).toEqual([
+      { kind: 'shortcut', name: 'Focus' }, { kind: 'media', key: 'volumeDown' }, { kind: 'media', key: 'volumeDown' },
+    ])
+    expect(shortcut.attributes('aria-busy')).toBe('true')
+    expect(shortcut.attributes('disabled')).toBeDefined()
+    socket.receive({ t: 'actionResult', id: sent[0]!.id, ok: false, message: 'Shortcut not found.' })
+    await Promise.resolve()
+    await view.vm.$nextTick()
+    expect(conn.state.notices).toMatchObject([{ message: 'Shortcut not found.', level: 'error' }])
+    expect(shortcut.attributes('disabled')).toBeUndefined()
+    readerClick(shortcut.element)
+    expect(socket.sent.at(-1)).toMatchObject({ t: 'action', action: { kind: 'shortcut', name: 'Focus' } })
+  })
+
   it('finds the pointer without a display stream or click buttons, only on a connected, unpaused Mac that supports it', async () => {
     const socket = connect()
     const { default: TrackpadView } = await import('../src/views/TrackpadView.vue')

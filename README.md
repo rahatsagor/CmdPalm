@@ -127,6 +127,11 @@ Tap the crosshair on **Trackpad** to **Find My Pointer**. A ring briefly
 follows the pointer on the Mac without moving or clicking it, even when
 screen mirroring is off. You can also assign it to a gesture or Deck button.
 
+Turn on **Settings → Trackpad → Quick Actions** for up to five shortcuts
+above the pad. Tap a shortcut in Settings to change its action or label and
+use the arrows to reorder it. The row is specific to this device and hides
+while typing or when space is tight.
+
 </td>
 <td width="50%" valign="top">
 

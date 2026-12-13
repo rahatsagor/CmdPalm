@@ -22,6 +22,7 @@ describe('device backups', () => {
   it('round trips preferences and custom keyboards while preserving identity and pairing', async () => {
     prefs.settings.theme = 'dark'
     prefs.settings.pointerSpeed = 2
+    prefs.settings.quickActions = [{ label: 'Next', action: { kind: 'media', key: 'next' } }]
     boards.keyboards.boards[0]!.name = 'My presentation'
     localStorage.setItem('cmdpalm.token', 'private-token')
     localStorage.setItem('cmdpalm.deviceId', 'private-id')
@@ -31,6 +32,7 @@ describe('device backups', () => {
     expect(json).not.toContain('private-id')
     expect(json).not.toContain('Old phone')
     prefs.settings.theme = 'light'
+    prefs.settings.quickActions = prefs.defaultSettings().quickActions
     prefs.settings.deviceName = 'New phone'
     prefs.settings.rememberDevice = false
     prefs.settings.deckPage = 'current-page'
@@ -38,6 +40,7 @@ describe('device backups', () => {
     expect(backup.restoreBackup(backup.readBackup(json))).toBe(true)
     expect(prefs.settings.theme).toBe('dark')
     expect(prefs.settings.pointerSpeed).toBe(2)
+    expect(prefs.settings.quickActions).toEqual([{ label: 'Next', action: { kind: 'media', key: 'next' } }])
     expect(boards.keyboards.boards[0]!.name).toBe('My presentation')
     expect(prefs.settings.deviceName).toBe('New phone')
     expect(prefs.settings.rememberDevice).toBe(false)
@@ -57,7 +60,7 @@ describe('device backups', () => {
     expect(prefs.settings.threeFinger.tap?.kind).toBe('sequence')
   })
 
-  it.each(['json', 'format', 'version', 'size', 'keyboard', 'gesture', 'setting'] as const)('rejects a damaged %s without changing the current setup', (kind) => {
+  it.each(['json', 'format', 'version', 'size', 'keyboard', 'gesture', 'quick action', 'setting'] as const)('rejects a damaged %s without changing the current setup', (kind) => {
     const before = backup.exportBackup(123)
     const raw = JSON.parse(before)
     let json = before
@@ -67,6 +70,7 @@ describe('device backups', () => {
     else if (kind === 'size') json = ' '.repeat(backup.MAX_BACKUP_BYTES + 1)
     else if (kind === 'keyboard') raw.setup.keyboards[0].keys[0].w = 99
     else if (kind === 'gesture') raw.setup.settings.threeFinger.tap = { kind: 'system', name: 'madeUp' }
+    else if (kind === 'quick action') raw.setup.settings.quickActions[0].action = { kind: 'system', name: 'constructor' }
     else raw.setup.settings.pointerSpeed = 'fast'
     if (json === before) json = JSON.stringify(raw)
     expect(() => backup.readBackup(json)).toThrow()

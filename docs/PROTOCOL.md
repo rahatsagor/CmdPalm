@@ -447,5 +447,9 @@ storage stays the source of truth; the Mac stores the object as it is.
   before any changes are applied.
 - Deck pages, app links and buttons are shared by the Mac. Deck button size
   and Follow active app can be copied; the selected page and pin stay local.
+- Quick Actions are a separate device preference: `showQuickActions` and
+  `quickActions`, an ordered list of up to five `{label, action}` entries.
+  Each tap sends an ordinary `action` (`keys`, `system`, `media`, `app`,
+  `shortcut` or `mouse`). Loading or copying a row never runs its actions.
 
 These messages are allowed while input is paused.
