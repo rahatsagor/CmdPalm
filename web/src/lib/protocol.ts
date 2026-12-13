@@ -203,8 +203,10 @@ export type ClientMessage =
   | { t: 'displayFocus'; id: number }
   | { t: 'displayTap'; id: number; x: number; y: number }
   | { t: 'displayTouch'; id: number; op: DisplayTouchOp; x: number; y: number }
+  | { t: 'displayTransform'; id: number; phase: TransformPhase; x: number; y: number; scale: number; rotation: number }
 
-export type DisplayTouchOp = 'rightClick' | 'scrollStart' | 'dragStart' | 'move' | 'end' | 'cancel'
+export type DisplayTouchOp = 'rightClick' | 'scrollStart' | 'dragStart' | 'move' | 'end' | 'cancel' | 'smartZoom'
+export type TransformPhase = 'begin' | 'change' | 'end'
 export type DisplayQuality = 'auto' | 'battery' | 'sharp' | 'original'
 
 export interface DisplayInfo {
@@ -226,6 +228,7 @@ export interface Features {
   displayOriginal?: boolean
   displayTap?: boolean
   displayTouch?: boolean
+  displayTransform?: boolean
   windowMoves?: boolean
   activeApp?: boolean
   findPointer?: boolean

@@ -500,9 +500,11 @@ describe('direct fullscreen touch', () => {
     await video.trigger('loadedmetadata')
     await press('Rotate display right')
     const pointer = (type: string, x = 120, y = 100, id = 1, pointerType = 'touch', button = 0) => {
-      picture.dispatchEvent(new PointerEvent(type, { button, pointerType, clientX: x, clientY: y, pointerId: id }))
+      const event = new PointerEvent(type, { button, pointerType, clientX: x, clientY: y, pointerId: id })
+      Object.defineProperty(event, 'timeStamp', { value: performance.now() })
+      picture.dispatchEvent(event)
     }
-    const events = () => lastSocket().sent.filter(m => m.t === 'displayTouch' || m.t === 'displayTap')
+    const events = () => lastSocket().sent.filter(m => m.t === 'displayTouch' || m.t === 'displayTap' || m.t === 'displayTransform')
     return { view, press, video, pointer, events }
   }
 
@@ -546,7 +548,7 @@ describe('direct fullscreen touch', () => {
     ])
   })
 
-  it('keeps two-finger zoom and pan local and cancels a swipe taken over by a pinch', async () => {
+  it('keeps two-finger zoom and pan local on older Macs and cancels a swipe taken over by a pinch', async () => {
     const { video, pointer, events } = await touchViewer()
     pointer('pointerdown')
     pointer('pointerdown', 120, 200, 2)
@@ -563,6 +565,112 @@ describe('direct fullscreen touch', () => {
     pointer('pointerup')
     vi.advanceTimersByTime(500)
     expect(events().map(m => m.op)).toEqual(['scrollStart', 'cancel'])
+  })
+
+  async function transformViewer() {
+    connection.state.features.displayTransform = true
+    const viewer = await touchViewer()
+    const begin = () => {
+      viewer.pointer('pointerdown', 80, 100)
+      viewer.pointer('pointerdown', 160, 100, 2)
+    }
+    const end = (x = 80, y = 100) => {
+      viewer.pointer('pointerup', x, y)
+      viewer.pointer('pointerup', 160, 100, 2)
+    }
+    return { ...viewer, begin, end }
+  }
+
+  it('pinches in the Mac app at the rotated midpoint, skipping congested frames but finishing at the final scale', async () => {
+    const { video, begin, pointer, end, events } = await transformViewer()
+    begin()
+    pointer('pointermove', 65, 100)
+    pointer('pointermove', 60, 100)
+    pointer('pointermove', 180, 100, 2)
+    vi.advanceTimersByTime(20)
+    lastSocket().bufferedAmount = 100_000
+    pointer('pointermove', 40, 100)
+    vi.advanceTimersByTime(20)
+    end(20)
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(video.element.style.transform).toContain('rotate(90deg) scale(1)')
+    expect(events().map(m => [m.t, m.phase, m.x, m.y, m.scale, m.rotation])).toEqual([
+      ['displayTransform', 'begin', 0.25, 0.5, 1.5, 0],
+      ['displayTransform', 'end', 0.25, 0.5, 2, 0],
+    ])
+  })
+
+  it('turns clockwise on the Mac, combines zoom and rotation and ignores the remaining finger', async () => {
+    const { pointer, begin, events } = await transformViewer()
+    begin()
+    pointer('pointermove', 120, 60)
+    pointer('pointermove', 120, 140, 2)
+    vi.advanceTimersByTime(20)
+    pointer('pointermove', 120, 30)
+    pointer('pointermove', 120, 170, 2)
+    vi.advanceTimersByTime(20)
+    pointer('pointerup', 120, 170, 2)
+    pointer('pointermove', 160, 250)
+    pointer('pointerup', 160, 250)
+    expect(events().map(m => [m.phase, m.scale, m.rotation])).toEqual([
+      ['begin', 1, -90], ['change', 1.75, -90], ['end', 1.75, -90],
+    ])
+  })
+
+  it('distinguishes scrolling with both fingers from a pinch and targets Smart Zoom only on two nearby taps', async () => {
+    const { pointer, begin, end, events } = await transformViewer()
+    begin()
+    pointer('pointermove', 80, 140)
+    pointer('pointermove', 160, 140, 2)
+    vi.advanceTimersByTime(20)
+    end(80, 140)
+    begin()
+    end()
+    vi.advanceTimersByTime(450)
+    begin()
+    end()
+    expect(events().map(m => [m.op, m.x, m.y])).toEqual([
+      ['scrollStart', 0.25, 0.5], ['move', 0.35, 0.5], ['end', 0.35, 0.5],
+    ])
+    begin()
+    end()
+    expect(events().at(-1)).toMatchObject({ op: 'smartZoom', x: 0.25, y: 0.5 })
+  })
+
+  it('never starts Mac gestures from a black bar, and preserves local pinch in View only', async () => {
+    const { pointer, begin, end, video, press, events } = await transformViewer()
+    pointer('pointerdown', 10, 100)
+    pointer('pointerdown', 160, 100, 2)
+    pointer('pointermove', 210, 100, 2)
+    end(10)
+    await press('Fullscreen touch')
+    begin()
+    pointer('pointermove', 40, 100)
+    pointer('pointermove', 200, 100, 2)
+    end(40)
+    await nextTick()
+    expect(video.element.style.transform).toContain('scale(2)')
+    expect(events()).toEqual([])
+  })
+
+  it.each(['pointercancel', 'lostpointercapture', 'third finger', 'blur', 'rotate', 'permission', 'capability', 'touch off', 'exit'])('cancels an active pinch on %s without replaying the last frame', async reason => {
+    const { pointer, begin, end, events, press } = await transformViewer()
+    begin()
+    pointer('pointermove', 40, 100)
+    vi.advanceTimersByTime(20)
+    pointer('pointermove', 30, 100)
+    if (reason === 'third finger') pointer('pointerdown', 180, 100, 3)
+    else if (reason === 'blur') window.dispatchEvent(new Event('blur'))
+    else if (reason === 'rotate') await press('Rotate display left')
+    else if (reason === 'permission') connection.state.features.permission = false
+    else if (reason === 'capability') connection.state.features.displayTransform = false
+    else if (reason === 'touch off') await press('Fullscreen touch')
+    else if (reason === 'exit') await button(wrapper!, 'Exit').trigger('click')
+    else pointer(reason, 30, 100)
+    end(30)
+    vi.advanceTimersByTime(50)
+    expect(events().map(m => m.phase || m.op)).toEqual(['begin', 'cancel'])
   })
 
   it('releases held hardware keys and keeps the keyboard and Pointer here local in view only', async () => {

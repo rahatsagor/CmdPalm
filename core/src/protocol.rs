@@ -395,9 +395,25 @@ pub enum ClientMessage {
         x: f64,
         y: f64,
     },
+    DisplayTransform {
+        id: u32,
+        x: f64,
+        y: f64,
+        phase: TransformPhase,
+        scale: f64,
+        rotation: f64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TransformPhase {
+    Begin,
+    Change,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DisplayOp {
     // The original displayFocus and displayTap messages use the same input path.
@@ -405,6 +421,13 @@ pub enum DisplayOp {
     Focus,
     #[serde(skip)]
     Tap,
+    #[serde(skip)]
+    Transform {
+        phase: TransformPhase,
+        scale: f64,
+        rotation: f64,
+    },
+    SmartZoom,
     RightClick,
     ScrollStart,
     DragStart,
@@ -464,6 +487,7 @@ pub struct Features {
     pub display_original: bool,
     pub display_tap: bool,
     pub display_touch: bool,
+    pub display_transform: bool,
     pub window_moves: bool,
     pub active_app: bool,
     pub find_pointer: bool,

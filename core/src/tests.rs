@@ -408,7 +408,9 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
     f.rt.block_on(async {
         let mut ws = connect(f.port).await;
         send(&mut ws, hello("video-peer", json!({"method":"pin", "pin":f.host.pairing_info().pin}))).await;
-        assert_eq!(recv_kind(&mut ws, "welcome").await["features"]["displayTouch"], true);
+        let features = &recv_kind(&mut ws, "welcome").await["features"];
+        assert_eq!(features["displayTouch"], true);
+        assert_eq!(features["displayTransform"], true);
         f.host.set_display_allowed("video-peer".into(), true);
         recv_kind(&mut ws, "displayAccess").await;
         let session = f.host.connected_devices()[0].session;
@@ -482,6 +484,12 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
         let generation = generation.expect("capture must start only after video negotiation");
         f.host.set_display_target(session, generation, Some(1));
         f.host.set_display_target(session, generation + 1, Some(2));
+        let zoom = |id, phase| json!({"t":"displayTransform", "id":id, "x":0.25, "y":0.5, "scale":1.5, "rotation":0, "phase":phase});
+        send(&mut ws, zoom(1, "begin")).await;
+        send(&mut ws, zoom(2, "change")).await;
+        send(&mut ws, zoom(2, "begin")).await;
+        send(&mut ws, zoom(2, "end")).await;
+        send(&mut ws, json!({"t":"displayTouch", "id":2, "op":"smartZoom", "x":0.25, "y":0.5})).await;
         send(&mut ws, json!({"t":"displayTap", "id":1, "x":0.25, "y":0.5})).await;
         send(&mut ws, json!({"t":"displayTap", "id":2, "x":1.0, "y":0.5})).await;
         send(&mut ws, json!({"t":"displayTouch", "id":2, "op":"dragStart", "x":0.25, "y":-0.1})).await;
@@ -494,7 +502,11 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
         let point = DisplayPoint { display_id: 1, x: 0.25, y: 0.5 };
         let moved = DisplayPoint { x: 0.5, ..point };
         f.shared.flush_engine();
+        let transform = |kind, phase, value| Synth::Display { point, action: DisplayAction::Gesture { kind, phase, value }, flags: 0 };
         assert_eq!(f.recorder.take(), [
+            transform(crate::input::GestureKind::Zoom, 1, 0.5),
+            transform(crate::input::GestureKind::Zoom, 4, 0.0),
+            transform(crate::input::GestureKind::SmartZoom, 0, 0.0),
             Synth::Display { point, action: DisplayAction::Click(MouseButton::Left, 1), flags: 0 },
             Synth::Display { point, action: DisplayAction::Down, flags: 0 },
             Synth::Display { point: moved, action: DisplayAction::Drag, flags: 0 },

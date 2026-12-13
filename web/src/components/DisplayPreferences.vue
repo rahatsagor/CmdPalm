@@ -43,7 +43,7 @@ const qualities = [
       :hint="!state.features.permission
         ? 'To click on the Mac, allow CmdPalm in System Settings → Privacy & Security → Accessibility.'
         : state.features.displayTouch
-          ? 'Tap to click, double-tap to open, swipe to scroll. Hold and lift to right-click, or hold and move to drag. Use two fingers to pan and zoom the picture.'
+          ? 'Tap to click, double-tap to open, swipe to scroll. Hold and lift to right-click, or hold and move to drag.'
           : 'Tap the fullscreen picture to click on the Mac. Use the Touch button to switch this off while watching.'"
     />
     <Toggle
@@ -84,6 +84,12 @@ const qualities = [
     :format="(value) => `${Math.round(value * 100)}%`"
   />
   <p class="mt-3 text-[13px] leading-relaxed text-muted">
-    Pinch to zoom and drag to look around. In fullscreen, rotate the picture left or right and tap the angle to turn it upright. Pin a live preview to see it on other tabs, then drag it or tap its grip to switch corners.
+    <template v-if="state.features.displayTransform">
+      With Touch on, pinch or turn two fingers to zoom or rotate in supported Mac apps. Double-tap with two fingers for Smart Zoom.
+      Switch to View only to pinch and pan just the picture.
+    </template>
+    <template v-else>Pinch to zoom and drag to look around.</template>
+    The fullscreen zoom and rotation buttons only change the picture on this device. Tap the angle to turn it upright.
   </p>
+  <p class="mt-2 text-[13px] leading-relaxed text-muted">Pin a live preview to see it on other tabs, then drag it or tap its grip to switch corners.</p>
 </template>

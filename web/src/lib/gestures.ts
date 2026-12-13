@@ -62,7 +62,7 @@ const DOUBLE_TAP_DISTANCE = 40
 const SWIPE_DISTANCE = 38
 const PINCH_STEP = 1.22
 /** From one two-finger tap's lift to the next's, for a smart zoom. */
-const SMART_ZOOM_MS = 400
+export const SMART_ZOOM_MS = 400
 /** Two fingers: how far the furthest one travels before deciding between
  * scrolling and zooming or rotating. */
 const TWO_FINGER_DECIDE = 9
@@ -72,7 +72,7 @@ const TWO_FINGER_DECIDE = 9
  * relative to each other is this much larger than their shared motion. A
  * pinch or twist around one still finger has a ratio of 2, a scroll about 0.
  */
-const TRANSFORM_RATIO = 1.6
+export const TRANSFORM_RATIO = 1.6
 /** Once transforming, the travel in px, along or across the line between
  * the fingers, that starts a zoom or a rotation. */
 const ZOOM_START_PX = 8
@@ -89,6 +89,16 @@ const DOMINANCE = 0.6
 const OVER_SHARED = 1.2
 /** Rotation, the gesture a scroll most often looks like at first, needs more. */
 const TURN_OVER_SHARED = 1.5
+
+/** The trackpad and fullscreen use the same thresholds to reject pinch/twist wobble. */
+export function startsZoom(radial: number, twist: number, shared: number) {
+  return radial >= ZOOM_START_PX && radial >= twist * DOMINANCE && radial >= shared * OVER_SHARED
+}
+
+export function startsTurn(radial: number, twist: number, shared: number, degrees: number) {
+  return Math.abs(degrees) >= TURN_START_DEG && twist >= TURN_START_PX && twist >= radial * DOMINANCE && twist >= shared * TURN_OVER_SHARED
+}
+
 /**
  * A rotation is cancelled and becomes a scroll when, since it began, both
  * fingers have moved this many px the same way: a scroll whose second
@@ -443,7 +453,7 @@ export class GestureRecognizer {
     if (!this.zoomFrom || !spread) return
     if (!this.zooming) {
       const { radial, twist } = this.transformTravel()
-      if (radial < ZOOM_START_PX || radial < twist * DOMINANCE || radial < this.pairMotion().shared * OVER_SHARED) return
+      if (!startsZoom(radial, twist, this.pairMotion().shared)) return
     }
     const delta = spread / this.zoomFrom - 1
     if (Math.abs(delta) < 0.001) return
@@ -457,8 +467,7 @@ export class GestureRecognizer {
     const degrees = turn(this.turnFrom, angle)
     if (!this.turning) {
       const { radial, twist } = this.transformTravel()
-      if (Math.abs(degrees) < TURN_START_DEG || twist < TURN_START_PX || twist < radial * DOMINANCE) return
-      if (twist < this.pairMotion().shared * TURN_OVER_SHARED) return
+      if (!startsTurn(radial, twist, this.pairMotion().shared, degrees)) return
     }
     if (Math.abs(degrees) < 0.1) return
     // Screen y points down, so a clockwise turn has a growing angle; macOS
@@ -701,6 +710,6 @@ export class GestureRecognizer {
 }
 
 /** Signed difference between two angles in degrees, in [-180, 180). */
-function turn(from: number, to: number): number {
+export function turn(from: number, to: number): number {
   return ((((to - from + 180) % 360) + 360) % 360) - 180
 }

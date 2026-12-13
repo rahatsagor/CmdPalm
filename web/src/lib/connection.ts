@@ -428,7 +428,9 @@ export function send(message: ClientMessage): boolean {
   if (state.status !== 'connected' && message.t !== 'hello' && message.t !== 'ping') return false
   // Display moves are absolute. Skip intermediate positions on a slow link;
   // the lift includes the final position and must always get through.
-  if (message.t === 'displayTouch' && message.op === 'move' && ws.bufferedAmount > MOTION_BACKLOG) return false
+  if (ws.bufferedAmount > MOTION_BACKLOG &&
+      ((message.t === 'displayTouch' && message.op === 'move') ||
+       (message.t === 'displayTransform' && message.phase === 'change'))) return false
   // A click must land where the pointer is now, not before the last frame.
   if (message.t === 'release') pointer.reset()
   else if (message.t !== 'ping' && message.t !== 'hello' && message.t !== 'displayAlive') pointer.flush()

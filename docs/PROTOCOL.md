@@ -113,6 +113,7 @@ unsupported. None of them grants the device access to the screen.
 | `displayOriginal` | Lossless HD text is supported. |
 | `displayTap` | A viewer can send clicks on the live picture. Requires Accessibility. |
 | `displayTouch` | A viewer can also right-click, scroll and drag on the live picture. |
+| `displayTransform` | A viewer can send a pinch, rotation or Smart Zoom at a point on the live picture. |
 | `windowMoves` | Apps can list destinations and move windows. Moving requires Accessibility, not screen mirroring. |
 | `activeApp` | Deck can subscribe to the front app's bundle ID. |
 | `findPointer` | The `findPointer` system action briefly highlights the existing pointer on the Mac. No movement, click, screen access or pointer coordinates are involved in the request or reply. |
@@ -360,7 +361,8 @@ and disconnect invalidate them. A request never starts capture automatically.
 | `displayStop` | `id` | Stop only the matching viewer owned by this session. |
 | `displayFocus` | `id` | Move the pointer to the active display. Also requires Accessibility. Selecting a display does not move the pointer. |
 | `displayTap` | `id`, `x`, `y` | With `features.displayTap`, post a left click. Nearby taps within the Mac's double-click interval count as a double-click. |
-| `displayTouch` | `id`, `op`, `x`, `y` | With `features.displayTouch`, send `rightClick`, `scrollStart`, `dragStart`, `move`, `end` or `cancel`. |
+| `displayTouch` | `id`, `op`, `x`, `y` | With `features.displayTouch`, send `rightClick`, `scrollStart`, `dragStart`, `move`, `end` or `cancel`. `smartZoom` also requires `features.displayTransform`. |
+| `displayTransform` | `id`, `phase`, `x`, `y`, `scale`, `rotation` | With `features.displayTransform`, send `begin`, `change` or `end` for a two-finger transform. |
 
 | Mac message | Fields | Meaning |
 | --- | --- | --- |
@@ -377,7 +379,15 @@ may skip intermediate positions; `end` includes the final position. `cancel`
 releases without moving. `move` and `end` without a matching start are ignored.
 The host cancels held input on capture replacement, stop, release, permission
 loss or six seconds without a contact update, even if heartbeats continue.
-This is pointer and scroll input, not a virtual touch digitizer.
+
+`displayTransform` uses the **initial** midpoint as `x`, `y` throughout.
+`scale` is the positive distance ratio since the start (1 at rest) and
+`rotation` is cumulative degrees counterclockwise (0 at rest). Each sample
+includes both totals so intermediate changes may be dropped. The host emits
+trackpad events only for axes that moved. `end` applies the final sample and
+ends both axes. `displayTouch` with `op: "cancel"` interrupts both without
+applying a pending change. Changes and ends cannot start a transform or
+retarget another display. This is not a virtual touch digitizer.
 
 The phone sends its offer as soon as it sets the local description, while
 ICE gathering continues. The Mac uses ICE Lite and includes its candidates

@@ -3,7 +3,7 @@
 import { reactive, watch } from 'vue'
 import { onMessage, send, state as connection } from './connection'
 import { releaseAll } from './input'
-import type { DisplayInfo, DisplayTouchOp } from './protocol'
+import type { DisplayInfo, DisplayTouchOp, TransformPhase } from './protocol'
 import { settings } from './settings'
 import { ScreenImageAssembler, ScreenImageRenderer } from './screenImages'
 
@@ -278,9 +278,16 @@ export function tapDisplay(x: number, y: number) {
 }
 
 export function touchDisplay(op: DisplayTouchOp, x: number, y: number) {
+  if (op === 'smartZoom' && !connection.features.displayTransform) return false
   // An interruption or lost capability blocks new input but must still let a drag release.
   const id = op === 'cancel' ? streamId : connection.features.displayTouch ? interactiveStream() : null
   return id !== null && send({ t: 'displayTouch', id, op, x, y })
+}
+
+export function transformDisplay(phase: TransformPhase, point: { x: number; y: number }, scale: number, rotation: number) {
+  const id = interactiveStream()
+  return id !== null && !!connection.features.displayTransform && !!connection.features.displayTouch
+    && send({ t: 'displayTransform', id, phase, ...point, scale, rotation })
 }
 
 export function activateScreen(element: HTMLVideoElement, image?: HTMLCanvasElement) {

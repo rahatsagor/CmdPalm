@@ -8,7 +8,7 @@ import Sheet from '@/components/Sheet.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { notify, state as connection } from '@/lib/connection'
 import { viewerFullscreen as fullView } from '@/lib/display'
-import { createDisplayContact, TAP_SLOP } from '@/lib/displayTouch'
+import { createDisplayContact, createDisplayPair, TAP_SLOP } from '@/lib/displayTouch'
 import { releaseHardwareKeys } from '@/lib/hardware'
 import { releaseAll } from '@/lib/input'
 import { activeTrackpad } from '@/lib/layout'
@@ -35,6 +35,8 @@ const sideways = computed(() => rotation.value % 180 !== 0)
 let observer: ResizeObserver | undefined
 const pointers = new Map<number, { x: number; y: number }>()
 const contact = createDisplayContact(pointOnDisplay, markTouch)
+const pair = createDisplayPair(pointOnDisplay, markTouch)
+let firstTouchAt: number | undefined
 let gesture: { distance: number; zoom: number; x: number; y: number } | undefined
 let fullscreenOpener: HTMLElement | null = null
 let fullscreenObserver: MutationObserver | undefined
@@ -108,6 +110,7 @@ const touchUnavailable = computed(() => {
 const directTap = computed(() => live.value && !floatingCard.value && !options.value && !screen.message && !touchUnavailable.value
   && (fullView.value ? settings.fullscreenTouch : settings.displayTapToClick))
 const gestures = computed(() => directTap.value && fullView.value && !!connection.features.displayTouch)
+const macGestures = computed(() => gestures.value && !!connection.features.displayTransform)
 const touchHint = ref('')
 const touchMark = ref<Point>()
 let hintTimer: ReturnType<typeof setTimeout> | undefined
@@ -123,6 +126,7 @@ function toggleTouch() {
   if (touchUnavailable.value) { showHint(touchUnavailable.value); return }
   settings.fullscreenTouch = !settings.fullscreenTouch
   if (!settings.fullscreenTouch) showHint('View only. Keys stay on this device. Pinch to zoom and drag to pan.')
+  else if (macGestures.value) showHint('Pinch or turn two fingers to zoom or rotate on the Mac. Swipe to scroll. Hold to right-click or drag.')
   else if (gestures.value) showHint('Swipe to scroll. Hold to right-click or drag. Use two fingers to pan and zoom.')
   else showHint('Tap the picture to click on the Mac.')
 }
@@ -292,13 +296,13 @@ onBeforeUnmount(() => {
   removeEventListener('blur', resetGesture)
 })
 
-function resetGesture() { pointers.clear(); gesture = undefined; contact.cancel() }
+function resetGesture() { pointers.clear(); gesture = undefined; contact.cancel(); pair.cancel() }
 function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; resetGesture() }
 function rotateDisplay(degrees: number) {
   rotation.value = (degrees + 360) % 360
   resetZoom()
 }
-watch([directTap, gestures], ([enabled]) => {
+watch([directTap, gestures, macGestures], ([enabled]) => {
   resetGesture()
   clearFeedback()
   if (fullView.value && !enabled) releaseHardwareKeys()
@@ -457,7 +461,7 @@ function pointOnDisplay(clientX: number, clientY: number, clamp = false) {
   if (clamp) return { x: Math.max(0, Math.min(1 - Number.EPSILON, x)), y: Math.max(0, Math.min(1 - Number.EPSILON, y)) }
 }
 
-function beginGesture() {
+function beginPictureGesture() {
   const points = [...pointers.values()]
   const a = points[0]
   const b = points[1]
@@ -468,6 +472,7 @@ function down(event: PointerEvent) {
   if (floatingCard.value || !live.value || (event.target as HTMLElement).closest('button')) return
   if (event.button !== 0 && !(event.button === 2 && gestures.value)) return
   const point = pointers.size === 0 && pointOnDisplay(event.clientX, event.clientY)
+  if (!pointers.size) firstTouchAt = point && event.pointerType === 'touch' ? event.timeStamp : undefined
   if (pointers.size) contact.cancel()
   else if (point && directTap.value) contact.begin(event, point, gestures.value)
   else if (point && fullView.value && !screen.message) {
@@ -475,14 +480,25 @@ function down(event: PointerEvent) {
   }
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-  beginGesture()
+  if (!macGestures.value) { beginPictureGesture(); return }
+  if (pointers.size < 2) return
+  const [a, b] = pointers.values()
+  if (pointers.size === 2 && a && b && firstTouchAt !== undefined && event.pointerType === 'touch') {
+    pair.begin(a, b, firstTouchAt)
+  } else {
+    pair.cancel()
+  }
 }
 function move(event: PointerEvent) {
   const previous = pointers.get(event.pointerId)
   if (!previous) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   if (contact.move(event)) return
-  const [a, b] = [...pointers.values()]
+  const [a, b] = pointers.values()
+  if (macGestures.value) {
+    if (a && b) pair.move(a, b)
+    return
+  }
   if (gesture && a && b) {
     const x = (a.x + b.x) / 2
     const y = (a.y + b.y) / 2
@@ -503,9 +519,19 @@ function move(event: PointerEvent) {
   clampPan()
 }
 function up(event: PointerEvent) {
-  if (!pointers.delete(event.pointerId)) return
+  if (!pointers.has(event.pointerId)) return
+  if (macGestures.value && pointers.size > 1) {
+    if (event.type !== 'pointerup' || pointers.size !== 2) pair.cancel()
+    else {
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      const [a, b] = pointers.values()
+      if (a && b) pair.finish(a, b, event.timeStamp)
+    }
+    firstTouchAt = undefined
+  } else if (firstTouchAt !== undefined) pair.cancel()
+  pointers.delete(event.pointerId)
   contact.finish(event)
-  beginGesture()
+  if (!macGestures.value) beginPictureGesture()
 }
 </script>
 
@@ -719,7 +745,7 @@ function up(event: PointerEvent) {
             title="Move the Mac pointer to this display"
             @click="focusDisplay"
           ><LocateFixed :size="16" /><span class="pointer-label">Pointer here</span></button>
-          <div class="flex items-center rounded-xl bg-black/70 text-white">
+          <div class="flex items-center rounded-xl bg-black/70 text-white" role="group" aria-label="Picture zoom on this device">
             <button type="button" class="grid size-11 place-items-center disabled:opacity-30" aria-label="Zoom out preview" :disabled="zoom <= 1" @click="changeZoom(zoom / 1.4)"><ZoomOut :size="17" /></button>
             <button type="button" class="grid h-11 min-w-10 place-items-center text-[12px]" aria-label="Fit display in preview" @click="resetZoom">Fit</button>
             <button type="button" class="grid size-11 place-items-center disabled:opacity-30" aria-label="Zoom in preview" :disabled="zoom >= maxZoom" @click="changeZoom(zoom * 1.4)"><ZoomIn :size="17" /></button>

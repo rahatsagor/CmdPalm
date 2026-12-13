@@ -106,13 +106,16 @@ angle to return upright. **Fit** resets zoom without undoing the turn.
 
 With **Touch on** in fullscreen, tap to click, double-tap to open an item
 or swipe to scroll under your finger. Hold for about half a second, then
-lift to right-click or move to drag. Use two fingers to
-pan and zoom the picture on your phone. With a mouse or pen, drag directly.
-These are Mac pointer and scroll events, not a native touchscreen. They
-require Accessibility permission on the Mac.
+lift to right-click or move to drag. With a mouse or pen, drag directly.
+Pinch or spread two fingers to zoom, turn them to rotate, or double-tap
+with two fingers for Smart Zoom. Sliding both fingers together scrolls.
+These gestures target the point between your fingers, even on a turned
+picture. They use Mac pointer and trackpad events, not a native touchscreen.
+They require Accessibility permission and support in the Mac app.
 
-Tap **Touch on** to switch to **View only** and pan a zoomed picture with
-one finger. In this mode, **Pointer here** is disabled and an attached
+Tap **Touch on** to switch to **View only** and pinch or pan just the
+picture on your phone. The toolbar zoom and rotation buttons always adjust
+only the picture. In View only, **Pointer here** is disabled and an attached
 keyboard stays local. Tap **View only** to control the Mac again.
 CmdPalm remembers that choice separately from **Tap display to click**,
 which enables clicks on the smaller Display preview.

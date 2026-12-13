@@ -333,6 +333,7 @@ impl Shared {
             display_original: true,
             display_tap: true,
             display_touch: true,
+            display_transform: true,
             window_moves: self.delegate.supports_window_moves(),
             active_app: true,
             find_pointer: true,

@@ -90,6 +90,11 @@ pub enum DisplayAction {
         dy: f64,
         phase: u8,
     },
+    Gesture {
+        kind: GestureKind,
+        phase: u8,
+        value: f64,
+    },
 }
 
 /// A platform-neutral synthetic event. `flags` never includes Caps Lock or

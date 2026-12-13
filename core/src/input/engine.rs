@@ -24,7 +24,7 @@ use super::{
     Tuning, TypeMode, momentum_phase, scroll_phase,
 };
 use crate::keycodes::{self, COMBO_PRESS_ORDER, KEY_CAPS_LOCK, KEY_DELETE, KEY_RETURN, KEY_TAB, KeyCode};
-use crate::protocol::{DisplayOp, MediaKey, MouseButton, PressOp};
+use crate::protocol::{DisplayOp, MediaKey, MouseButton, PressOp, TransformPhase};
 
 /// Time for apps to observe a modifier change before the key that uses it.
 pub const MOD_SETTLE: Duration = Duration::from_millis(8);
@@ -222,8 +222,16 @@ struct DisplayContact {
     session: SessionId,
     origin: DisplayPoint,
     point: DisplayPoint,
-    dragging: bool,
+    motion: DisplayMotion,
     last: Instant,
+}
+
+enum DisplayMotion {
+    Drag,
+    Scroll,
+    // The phone sends totals, so skipped intermediate frames don't lose motion.
+    // None means this axis hasn't started and must not get an end event.
+    Transform { scale: Option<f64>, rotation: Option<f64> },
 }
 
 /// A zoom or rotation in progress. Both can run at once, as on a trackpad.
@@ -654,6 +662,7 @@ impl<S: EventSink> Engine<S> {
                 | Input::Button { op: PressOp::Down | PressOp::Click, .. }
                 | Input::Scroll { .. }
                 | Input::Fling { .. }
+                | Input::Gesture { phase: scroll_phase::NONE | scroll_phase::BEGAN | scroll_phase::CHANGED, .. }
         ) {
             // A relative pointer must not carry a fullscreen drag to a new destination.
             if let Some(contact) = &self.contact {
@@ -979,10 +988,58 @@ impl<S: EventSink> Engine<S> {
         self.sink.post(Synth::Display { point, action, flags: self.flags() });
     }
 
+    fn display_transform(
+        &mut self,
+        session: SessionId,
+        point: DisplayPoint,
+        phase: TransformPhase,
+        scale: f64,
+        rotation: f64,
+        now: Instant,
+    ) {
+        if !scale.is_finite() || scale <= 0.0 || !rotation.is_finite() {
+            return;
+        }
+        if phase == TransformPhase::Begin {
+            self.prepare_display();
+            self.display_tap = None;
+            let motion = DisplayMotion::Transform { scale: None, rotation: None };
+            self.contact = Some(DisplayContact { session, origin: point, point, motion, last: now });
+        }
+        // A late change must not start a new gesture on a replacement capture.
+        let Some(contact) = self.contact.as_mut().filter(|c| c.session == session && c.origin == point) else {
+            return;
+        };
+        let DisplayMotion::Transform { scale: zoom, rotation: turn } = &mut contact.motion else { return };
+        contact.last = now;
+        let step = |kind, last: &mut Option<f64>, total| {
+            let delta = match kind {
+                GestureKind::Zoom => total / last.unwrap_or(1.0) - 1.0,
+                _ => total - last.unwrap_or(0.0),
+            };
+            if delta == 0.0 {
+                return None;
+            }
+            let phase = if last.replace(total).is_some() { scroll_phase::CHANGED } else { scroll_phase::BEGAN };
+            let limit = if kind == GestureKind::Zoom { MAX_ZOOM_STEP } else { MAX_ROTATE_STEP };
+            Some(DisplayAction::Gesture { kind, phase, value: delta.clamp(-limit, limit) })
+        };
+        let actions = [step(GestureKind::Zoom, zoom, scale), step(GestureKind::Rotate, turn, rotation)];
+        for action in actions.into_iter().flatten() {
+            self.post_display(point, action);
+        }
+        if phase == TransformPhase::End {
+            self.end_display(session, false);
+        }
+    }
+
     fn display_input(&mut self, session: SessionId, point: DisplayPoint, op: DisplayOp, now: Instant) {
         if op == DisplayOp::Cancel {
             self.end_display(session, true);
             return;
+        }
+        if let DisplayOp::Transform { phase, scale, rotation } = op {
+            return self.display_transform(session, point, phase, scale, rotation, now);
         }
         if matches!(op, DisplayOp::Move | DisplayOp::End) {
             let Some(contact) =
@@ -990,11 +1047,14 @@ impl<S: EventSink> Engine<S> {
             else {
                 return;
             };
+            if matches!(contact.motion, DisplayMotion::Transform { .. }) {
+                return;
+            }
             let last = contact.point;
             contact.point = point;
             contact.last = now;
             if point != last {
-                if contact.dragging {
+                if matches!(contact.motion, DisplayMotion::Drag) {
                     self.post_display(point, DisplayAction::Drag);
                 } else {
                     let origin = contact.origin;
@@ -1014,17 +1074,7 @@ impl<S: EventSink> Engine<S> {
             return;
         }
 
-        if let Some(contact) = &self.contact {
-            self.end_display(contact.session, true);
-        }
-        if let Some((dx, dy)) = self.motion.take() {
-            self.post_move(dx, dy);
-        }
-        self.stop_momentum();
-        if self.scroll.take().is_some() {
-            self.post_scroll(0.0, 0.0, scroll_phase::CANCELLED, momentum_phase::NONE);
-        }
-        self.clicks = ClickTracker::default();
+        self.prepare_display();
         let previous = self.display_tap.take();
         let action = match op {
             DisplayOp::Focus => DisplayAction::Focus,
@@ -1042,19 +1092,45 @@ impl<S: EventSink> Engine<S> {
                 }
                 DisplayAction::Click(MouseButton::Left, if double { 2 } else { 1 })
             }
+            DisplayOp::SmartZoom => {
+                DisplayAction::Gesture { kind: GestureKind::SmartZoom, phase: scroll_phase::NONE, value: 0.0 }
+            }
             DisplayOp::RightClick => DisplayAction::Click(MouseButton::Right, 1),
             DisplayOp::DragStart | DisplayOp::ScrollStart => {
                 let dragging = op == DisplayOp::DragStart;
-                self.contact = Some(DisplayContact { session, origin: point, point, dragging, last: now });
+                let motion = if dragging { DisplayMotion::Drag } else { DisplayMotion::Scroll };
+                self.contact = Some(DisplayContact { session, origin: point, point, motion, last: now });
                 if dragging {
                     DisplayAction::Down
                 } else {
                     DisplayAction::Scroll { dx: 0.0, dy: 0.0, phase: scroll_phase::BEGAN }
                 }
             }
-            DisplayOp::Move | DisplayOp::End | DisplayOp::Cancel => unreachable!(),
+            DisplayOp::Move | DisplayOp::End | DisplayOp::Cancel | DisplayOp::Transform { .. } => unreachable!(),
         };
         self.post_display(point, action);
+    }
+
+    fn prepare_display(&mut self) {
+        if let Some(contact) = &self.contact {
+            self.end_display(contact.session, true);
+        }
+        if let Some((dx, dy)) = self.motion.take() {
+            self.post_move(dx, dy);
+        }
+        self.stop_momentum();
+        if self.scroll.take().is_some() {
+            self.post_scroll(0.0, 0.0, scroll_phase::CANCELLED, momentum_phase::NONE);
+        }
+        while let Some(gesture) = self.gestures.pop() {
+            self.sink.post(Synth::Gesture {
+                kind: gesture.kind,
+                phase: scroll_phase::CANCELLED,
+                value: 0.0,
+                flags: self.flags(),
+            });
+        }
+        self.clicks = ClickTracker::default();
     }
 
     fn end_display(&mut self, session: SessionId, cancelled: bool) {
@@ -1062,11 +1138,19 @@ impl<S: EventSink> Engine<S> {
             self.display_tap = None;
         }
         let Some(contact) = self.contact.take_if(|c| c.session == session) else { return };
-        if contact.dragging {
-            self.post_display(contact.point, DisplayAction::Up);
-        } else {
-            let phase = if cancelled { scroll_phase::CANCELLED } else { scroll_phase::ENDED };
-            self.post_display(contact.origin, DisplayAction::Scroll { dx: 0.0, dy: 0.0, phase });
+        let phase = if cancelled { scroll_phase::CANCELLED } else { scroll_phase::ENDED };
+        match contact.motion {
+            DisplayMotion::Drag => self.post_display(contact.point, DisplayAction::Up),
+            DisplayMotion::Scroll => {
+                self.post_display(contact.origin, DisplayAction::Scroll { dx: 0.0, dy: 0.0, phase });
+            }
+            DisplayMotion::Transform { scale, rotation } => {
+                for (kind, active) in [(GestureKind::Zoom, scale), (GestureKind::Rotate, rotation)] {
+                    if active.is_some() {
+                        self.post_display(contact.origin, DisplayAction::Gesture { kind, phase, value: 0.0 });
+                    }
+                }
+            }
         }
     }
 
@@ -1508,6 +1592,76 @@ mod tests {
             .collect();
         use MouseButton::{Left, Right};
         assert_eq!(clicks, [(Left, 1), (Left, 2), (Left, 1), (Left, 1), (Left, 1), (Left, 1), (Right, 1)]);
+    }
+
+    #[test]
+    fn display_transform_combines_axes_and_applies_the_last_sample_before_lift() {
+        use GestureKind::{Rotate, Zoom};
+        use TransformPhase::{Begin, Change, End};
+        use scroll_phase::{BEGAN, CHANGED, ENDED};
+        let mut h = Harness::new();
+        let op = |phase, scale, rotation| DisplayOp::Transform { phase, scale, rotation };
+        let point = DisplayPoint { display_id: 7, x: 0.25, y: 0.5 };
+        let gesture = |kind, phase, value| Synth::Display {
+            point,
+            action: DisplayAction::Gesture { kind, phase, value },
+            flags: 0,
+        };
+        h.display(op(Begin, 1.5, 0.0), 0.25, 0.5);
+        h.display(op(Change, 1.0, 20.0), 0.75, 0.5); // different anchor
+        h.display(op(Change, 0.0, 20.0), 0.25, 0.5); // unusable scale
+        h.display(op(Change, 1.5, -30.0), 0.25, 0.5);
+        h.display(op(End, 0.75, -40.0), 0.25, 0.5);
+        h.display(op(Change, 2.0, 60.0), 0.25, 0.5);
+        assert_eq!(
+            h.take(),
+            [
+                gesture(Zoom, BEGAN, 0.5),
+                gesture(Rotate, BEGAN, -30.0),
+                gesture(Zoom, CHANGED, -0.5),
+                gesture(Rotate, CHANGED, -10.0),
+                gesture(Zoom, ENDED, 0.0),
+                gesture(Rotate, ENDED, 0.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn display_transform_cancels_both_axes_once_on_interruption() {
+        for reason in ["stop", "watchdog", "release", "other pointer", "pause"] {
+            let mut h = Harness::new();
+            let op = |phase| DisplayOp::Transform { phase, scale: 4.0, rotation: -120.0 };
+            h.display(op(TransformPhase::Begin), 0.25, 0.5);
+            h.cmd(Command::EndDisplay(B));
+            match reason {
+                "stop" => h.cmd(Command::EndDisplay(A)),
+                "watchdog" => h.advance(6100),
+                "release" => h.input(A, Input::ReleaseAll),
+                "other pointer" => h.input(B, Input::Move { dx: 1.0, dy: 0.0 }),
+                _ => h.cmd(Command::SetPaused(true)),
+            }
+            h.display(op(TransformPhase::End), 0.25, 0.5);
+            let actions: Vec<_> = h
+                .take()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Synth::Display { action: DisplayAction::Gesture { kind, phase, value }, .. } => {
+                        Some((kind, phase, value))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                actions,
+                [
+                    (GestureKind::Zoom, scroll_phase::BEGAN, 1.0),
+                    (GestureKind::Rotate, scroll_phase::BEGAN, -90.0),
+                    (GestureKind::Zoom, scroll_phase::CANCELLED, 0.0),
+                    (GestureKind::Rotate, scroll_phase::CANCELLED, 0.0),
+                ],
+                "{reason}"
+            );
+        }
     }
 
     #[test]

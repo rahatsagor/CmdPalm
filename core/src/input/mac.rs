@@ -377,6 +377,10 @@ impl MacSink {
                     let point = self.current_position();
                     self.scroll(0.0, 0.0, scroll_phase::CANCELLED, 0, flags, point);
                 }
+                DisplayAction::Gesture { kind, phase: scroll_phase::ENDED | scroll_phase::CANCELLED, .. } => {
+                    let point = self.current_position();
+                    self.gesture(kind, scroll_phase::CANCELLED, 0.0, flags, point);
+                }
                 _ => {}
             }
             return;
@@ -397,6 +401,7 @@ impl MacSink {
                 | DisplayAction::Click(..)
                 | DisplayAction::Down
                 | DisplayAction::Scroll { phase: scroll_phase::BEGAN, .. }
+                | DisplayAction::Gesture { phase: scroll_phase::NONE | scroll_phase::BEGAN, .. }
         ) {
             self.delta_remainder = (0.0, 0.0);
             self.mouse_move_to(point, 0.0, 0.0, flags, None);
@@ -416,6 +421,7 @@ impl MacSink {
             DisplayAction::Scroll { dx, dy, phase } => {
                 self.scroll(dx * bounds.size.width, dy * bounds.size.height, phase, 0, flags, point);
             }
+            DisplayAction::Gesture { kind, phase, value } => self.gesture(kind, phase, value, flags, point),
         }
     }
 
@@ -518,7 +524,7 @@ impl MacSink {
         }
     }
 
-    fn gesture(&mut self, kind: GestureKind, phase: u8, value: f64, event_flags: u64) {
+    fn gesture(&mut self, kind: GestureKind, phase: u8, value: f64, event_flags: u64, point: CGPoint) {
         // Without a source, like the window server's own gesture events.
         let Some(event) = CGEvent::new(None) else {
             return;
@@ -544,7 +550,7 @@ impl MacSink {
             }
         }
         CGEvent::set_integer_value_field(e, CGEventField::EventSourceUserData, EVENT_MARKER);
-        CGEvent::set_location(e, self.current_position());
+        CGEvent::set_location(e, point);
         Self::post(&event);
     }
 
@@ -604,7 +610,10 @@ impl EventSink for MacSink {
                 self.scroll(dx, dy, phase, momentum, flags, point);
             }
             Synth::Media { key, down } => self.media(key, down),
-            Synth::Gesture { kind, phase, value, flags } => self.gesture(kind, phase, value, flags),
+            Synth::Gesture { kind, phase, value, flags } => {
+                let point = self.current_position();
+                self.gesture(kind, phase, value, flags, point);
+            }
             Synth::ToggleCapsLock => self.toggle_caps_lock(),
             Synth::SetCapsLock(on) => self.set_caps_lock(on),
             Synth::Pause(duration) => std::thread::sleep(duration),
@@ -653,6 +662,46 @@ mod tests {
 
     pub(super) fn record(event: &CGEvent) {
         EVENTS.with_borrow_mut(|events| events.push(CGEvent::new_copy(Some(event)).unwrap()));
+    }
+
+    #[test]
+    fn display_gestures_use_the_touch_midpoint_on_an_offset_monitor_without_clicking() {
+        let mut sink = MacSink::new();
+        let bounds = CGRect { origin: CGPoint { x: 1920.0, y: -400.0 }, size: CGSize { width: 1280.0, height: 960.0 } };
+        let point = DisplayPoint { display_id: 3, x: 0.5, y: 0.25 };
+        for (kind, phase, value) in [
+            (GestureKind::Zoom, scroll_phase::BEGAN, 0.25),
+            (GestureKind::Rotate, scroll_phase::BEGAN, -25.0),
+            (GestureKind::Rotate, scroll_phase::CANCELLED, 0.0),
+            (GestureKind::Zoom, scroll_phase::ENDED, 0.0),
+            (GestureKind::SmartZoom, scroll_phase::NONE, 0.0),
+        ] {
+            sink.display_event(bounds, point, DisplayAction::Gesture { kind, phase, value }, 0);
+        }
+        let events = EVENTS.take();
+        let mut gestures = Vec::new();
+        for event in &events {
+            let e = Some(&**event);
+            assert_eq!(CGEvent::location(e), CGPoint { x: 2560.0, y: -160.0 });
+            if CGEvent::r#type(e) == CGEventType::MouseMoved {
+                continue;
+            }
+            assert_eq!(CGEvent::r#type(e), CGEventType(GESTURE_EVENT));
+            let kind = CGEvent::integer_value_field(e, CGEventField(FIELD_GESTURE_SUBTYPE));
+            let phase = CGEvent::integer_value_field(e, CGEventField(FIELD_GESTURE_PHASE));
+            let field = if kind == HID_ROTATION { FIELD_GESTURE_ROTATION } else { FIELD_GESTURE_ZOOM };
+            gestures.push((kind, phase, CGEvent::double_value_field(e, CGEventField(field))));
+        }
+        assert_eq!(
+            gestures,
+            [
+                (HID_ZOOM, 1, 0.25),
+                (HID_ROTATION, 1, -25.0),
+                (HID_ROTATION, 8, 0.0),
+                (HID_ZOOM, 4, 0.0),
+                (HID_ZOOM_TOGGLE, 0, 0.0),
+            ]
+        );
     }
 
     #[test]

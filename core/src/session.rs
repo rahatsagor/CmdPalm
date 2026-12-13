@@ -718,6 +718,11 @@ impl Connection {
                 self.shared.displays.input(&self.shared, self.id, id, op, x, y);
                 None
             }
+            ClientMessage::DisplayTransform { id, x, y, phase, scale, rotation } => {
+                let op = DisplayOp::Transform { phase, scale, rotation };
+                self.shared.displays.input(&self.shared, self.id, id, op, x, y);
+                None
+            }
             ClientMessage::Hello { .. } => None,
             ClientMessage::Ping { id } => {
                 self.shared.engine(Command::Alive(self.id));
@@ -1088,6 +1093,7 @@ fn paused_reply(message: &ClientMessage) -> Option<Option<ServerMessage>> {
         | ClientMessage::Tap { .. }
         | ClientMessage::DisplayTap { .. }
         | ClientMessage::DisplayTouch { .. }
+        | ClientMessage::DisplayTransform { .. }
         | ClientMessage::Button { .. }
         | ClientMessage::Media { .. }
         | ClientMessage::Edit { .. }
