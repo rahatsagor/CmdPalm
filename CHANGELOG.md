@@ -27,6 +27,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Phone client
 
+- Landscape navigation keeps Settings and Release all within reach. Short phones use two columns of tabs, and the selected section is easier to spot in portrait. Releasing the keys no longer covers the next control with a banner.
 - Tap **Find My Pointer** on Trackpad to highlight the cursor on the Mac without moving it. It also works as a Deck button or gesture.
 - Turn on **Quick Actions** in Trackpad settings to add, name and reorder up to five shortcuts above the pad. Each device can have its own row without changing the shared Deck.
 - Dictate directly from the Trackpad with the microphone button on an encrypted connection.

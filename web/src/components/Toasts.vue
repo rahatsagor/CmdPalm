@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CircleAlert, Info, TriangleAlert } from '@lucide/vue'
 import { dismiss, state } from '@/lib/connection'
+import { released } from '@/lib/status'
 </script>
 
 <template>
@@ -9,6 +10,8 @@ import { dismiss, state } from '@/lib/connection'
     role="status"
     aria-live="polite"
   >
+    <!-- The button shows a checkmark. A tappable toast would cover the next key. -->
+    <span class="sr-only">{{ released ? 'Released all keys and buttons.' : '' }}</span>
     <TransitionGroup name="toast">
       <button
         v-for="notice in state.notices"

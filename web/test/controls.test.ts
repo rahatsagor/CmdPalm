@@ -35,6 +35,20 @@ const readerClick = (el: Element) => el.dispatchEvent(new MouseEvent('click', { 
 const enter = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
 
 describe('controls used without touch', () => {
+  it('confirms Release all without putting a tappable banner over the next control', async () => {
+    const socket = connect()
+    const { default: SideRail } = await import('../src/components/SideRail.vue')
+    const { default: Toasts } = await import('../src/components/Toasts.vue')
+    const rail = mount(SideRail)
+    const notices = mount(Toasts)
+    await rail.get('[aria-label="Release all keys and buttons"]').trigger('click')
+    expect(socket.sent.at(-1)).toEqual({ t: 'release' })
+    expect(notices.get('[role="status"]').text()).toContain('Released all keys and buttons')
+    expect(notices.find('button').exists()).toBe(false)
+    await rail.get('[aria-label="Settings"]').trigger('click')
+    expect(rail.emitted('settings')).toHaveLength(1)
+  })
+
   it('runs a Quick Action once without a tab switch, and prevents input behind the viewer or during a pause or reconnect', async () => {
     const socket = connect()
     const { default: TrackpadView } = await import('../src/views/TrackpadView.vue')

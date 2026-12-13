@@ -13,12 +13,12 @@ import { selectTab, TABS } from '@/lib/tabs'
         type="button"
         role="tab"
         :aria-selected="settings.tab === tab.id"
-        class="flex flex-1 flex-col items-center justify-center gap-0.5 transition-colors"
-        :class="settings.tab === tab.id ? 'text-accent' : 'text-muted'"
+        class="my-1 flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors"
+        :class="settings.tab === tab.id ? 'bg-accent-soft text-accent' : 'text-muted'"
         @click="selectTab(tab.id)"
       >
         <component :is="tab.icon" :size="22" :stroke-width="settings.tab === tab.id ? 2.2 : 1.8" />
-        <span class="text-[11px] font-medium" :class="settings.tab === tab.id && 'text-text'">{{ tab.label }}</span>
+        <span class="tab-name text-[11px] font-medium" :class="settings.tab === tab.id && 'text-text'">{{ tab.label }}</span>
       </button>
     </div>
   </nav>
@@ -27,5 +27,8 @@ import { selectTab, TABS } from '@/lib/tabs'
 <style scoped>
 .tab-bar {
   padding-bottom: max(calc(env(safe-area-inset-bottom) - 14px), 4px);
+}
+@media (max-width: 349px) {
+  .tab-name { font-size: 10px; }
 }
 </style>
