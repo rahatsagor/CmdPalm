@@ -65,6 +65,7 @@ const confirmReset = ref(false)
 const showCopy = ref(false)
 const showBackup = ref(false)
 const sheet = ref<InstanceType<typeof Sheet>>()
+const featureArea = ref<HTMLElement>()
 const features = [
   { id: 'trackpad', label: 'Trackpad', icon: Touchpad },
   { id: 'gestures', label: 'Gestures', icon: Hand },
@@ -82,7 +83,7 @@ async function selectFeature(id: Feature) {
   confirmForget.value = false
   confirmReset.value = false
   await nextTick()
-  sheet.value?.resetScroll()
+  sheet.value?.resetScroll(featureArea.value)
 }
 function featureKey(event: KeyboardEvent, index: number) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -143,28 +144,25 @@ const times = (v: number) => `${v.toFixed(1)}×`
 <template>
   <Sheet ref="sheet" title="Settings" full @close="emit('close')">
     <section class="card">
-      <div class="flex items-center gap-3 py-3">
-        <div class="min-w-0 flex-1">
-          <div class="truncate text-[16px] font-semibold">{{ state.hostName || 'Mac' }}</div>
-          <div class="text-[13px] text-muted">
-            CmdPalm {{ state.hostVersion }} · {{ connectionLabel }}
-          </div>
-        </div>
+      <div class="flex items-center gap-2 pt-2.5">
+        <div class="min-w-0 flex-1 truncate text-[16px] font-semibold" :title="state.hostName">{{ state.hostName || 'Mac' }}</div>
         <span
-          class="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium"
-          :class="secure ? 'bg-good/15 text-good' : 'bg-warn/15 text-warn'"
+          class="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium text-text"
+          :class="secure ? 'bg-good/15' : 'bg-warn/15'"
         >
-          <Lock v-if="secure" :size="12" /><LockOpen v-else :size="12" />
+          <Lock v-if="secure" :size="12" class="text-good" /><LockOpen v-else :size="12" class="text-warn" />
           {{ secure ? 'Encrypted' : 'Not encrypted' }}
         </span>
       </div>
+      <div class="pb-2.5 text-[13px] text-muted tabular-nums">
+        CmdPalm {{ state.hostVersion }} · <span class="whitespace-nowrap">{{ connectionLabel }}</span>
+      </div>
       <p v-if="!secure" class="pb-3 text-[13px] leading-snug text-muted">
-        Others on this Wi-Fi could see what you type. To set up the encrypted connection, open CmdPalm’s settings on the Mac and
-        choose <b>Phone Setup → Encrypted Connection</b>. Dictation and some phone features need it too.
+        Others on this Wi-Fi could see what you type. On the Mac, open <b>CmdPalm Settings → Phone Setup → Encrypted Connection</b>.
       </p>
     </section>
 
-    <div>
+    <div ref="featureArea">
       <div class="sticky top-0 z-10 -mx-1 mt-3 bg-surface px-1 py-2">
         <div class="grid grid-cols-5 rounded-2xl bg-surface-2 p-1" role="tablist" aria-label="Feature settings">
           <button

@@ -146,6 +146,20 @@ describe('settings feature tabs', () => {
     }
   })
 
+  it('keeps newly selected settings visible when the phone keyboard leaves a short sheet', async () => {
+    await settings()
+    const scroller = document.querySelector<HTMLElement>('[role="dialog"]')!.lastElementChild!
+    const features = document.getElementById('settings-feature-panel')!.parentElement!
+    Object.defineProperty(scroller, 'clientHeight', { value: 230 })
+    scroller.scrollTop = 520
+    scroller.getBoundingClientRect = () => new DOMRect(0, 90, 320, 230)
+    features.getBoundingClientRect = () => new DOMRect(0, 90 + 156 - scroller.scrollTop, 320, 930)
+    button('Display').focus()
+    await click('Display')
+    expect(features.getBoundingClientRect().top).toBe(scroller.getBoundingClientRect().top)
+    expect(document.activeElement).toBe(button('Display'))
+  })
+
   it('opens the current feature and switches tabs with a hardware keyboard', async () => {
     prefs.settings.tab = 'keyboard'
     await settings()

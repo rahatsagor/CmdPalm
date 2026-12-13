@@ -16,9 +16,14 @@ const dialog = ref<HTMLElement>()
 const body = ref<HTMLElement>()
 const id = Symbol('sheet')
 
-/** A settings tab can reset its scroll without moving keyboard focus. */
-function resetScroll() {
-  if (body.value) body.value.scrollTop = 0
+/** On short screens, keep the selected section in sight rather than
+ * scrolling all the way back to the introduction above it. */
+function resetScroll(section?: HTMLElement) {
+  const scroller = body.value
+  if (!scroller) return
+  scroller.scrollTop = section && scroller.clientHeight > 0 && scroller.clientHeight < 360
+    ? scroller.scrollTop + section.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    : 0
 }
 defineExpose({ resetScroll })
 

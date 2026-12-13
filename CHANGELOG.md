@@ -32,6 +32,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Landscape navigation keeps Settings and Release all within reach. Short phones use two columns of tabs, and the selected section is easier to spot in portrait. Releasing the keys no longer covers the next control with a banner.
 - Media puts playback and volume beside the other controls in landscape. On a short portrait screen, you can reach the brightness and backlight buttons without scrolling. The volume slider shows a percentage.
 - Display now fits the trackpad beside the picture on smaller landscape phones and keeps screen access instructions scrollable in a short preview.
+- Settings keeps the selected controls in view on short screens and gives the Mac name and response time more space.
 - Tap **Find My Pointer** on Trackpad to highlight the cursor on the Mac without moving it. It also works as a Deck button or gesture.
 - Turn on **Quick Actions** in Trackpad settings to add, name and reorder up to five shortcuts above the pad. Each device can have its own row without changing the shared Deck.
 - Dictate directly from the Trackpad with the microphone button on an encrypted connection.
