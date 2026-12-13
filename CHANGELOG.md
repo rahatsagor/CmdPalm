@@ -35,6 +35,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Settings keeps the selected controls in view on short screens and gives the Mac name and response time more space.
 - Switching apps on the Mac no longer reloads the phone’s app list in the background. Apps and app pickers catch up once when you return.
 - Apps, pickers and Deck load Mac icons as they come into view instead of downloading the whole catalog up front.
+- Trackpads draw touch indicators once per frame without delaying pointer or gesture input.
 - Tap **Find My Pointer** on Trackpad to highlight the cursor on the Mac without moving it. It also works as a Deck button or gesture.
 - Turn on **Quick Actions** in Trackpad settings to add, name and reorder up to five shortcuts above the pad. Each device can have its own row without changing the shared Deck.
 - Dictate directly from the Trackpad with the microphone button on an encrypted connection.

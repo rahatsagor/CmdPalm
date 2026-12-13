@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowReactive, watch } from 'vue'
 import { pointer, runAction } from '@/lib/connection'
 import { GestureRecognizer, type Direction, type GestureHandler } from '@/lib/gestures'
 import { haptic, holdPointer } from '@/lib/haptics'
@@ -25,7 +25,10 @@ const reach = computed(() => {
   const name = side === 'left' ? 'Left' : 'Right'
   return { [`margin${name}`]: '-0.5rem', [`borderTop${name}Radius`]: '0px', [`borderBottom${name}Radius`]: '0px' }
 })
-const touches = reactive(new Map<number, { x: number; y: number }>())
+type Point = { x: number; y: number }
+const touches = new Map<number, Point>()
+const dots = shallowReactive(new Map<number, Point>())
+let dotFrame: number | undefined
 const dragging = ref(false)
 
 const acceleration = new PointerGain()
@@ -101,6 +104,9 @@ function resetSurface() {
   recognizer.reset()
   dragging.value = false
   touches.clear()
+  dots.clear()
+  if (dotFrame !== undefined) cancelAnimationFrame(dotFrame)
+  dotFrame = undefined
 }
 function activate() {
   if (surface.value?.isConnected) activeTrackpad.value = surface.value
@@ -118,24 +124,33 @@ onBeforeUnmount(deactivate)
 onDeactivated(deactivate)
 onPageHidden(resetSurface)
 
-function local(event: PointerEvent) {
-  const rect = surface.value!.getBoundingClientRect()
-  return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+// Gesture recognition needs every sample. Touch feedback only needs the last
+// position of each finger and one set of bounds for the entire paint.
+function scheduleDots() {
+  if (!settings.showTouches || dotFrame !== undefined) return
+  dotFrame = requestAnimationFrame(() => {
+    dotFrame = undefined
+    if (!surface.value || !touches.size || !settings.showTouches) return
+    const { left, top } = surface.value.getBoundingClientRect()
+    for (const [id, point] of touches) dots.set(id, { x: point.x - left, y: point.y - top })
+  })
 }
 
 function onDown(event: PointerEvent) {
   if (event.pointerType === 'mouse' && event.button !== 0) return
   holdPointer(event)
   surface.value?.setPointerCapture(event.pointerId)
-  const p = local(event)
-  touches.set(event.pointerId, p)
+  touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  scheduleDots()
   recognizer.down(event.pointerId, event.clientX, event.clientY, event.timeStamp)
 }
 
 function onMove(event: PointerEvent) {
-  if (!touches.has(event.pointerId)) return
-  // Re-rendering the touch dots is the only reason to update the reactive map.
-  if (settings.showTouches) touches.set(event.pointerId, local(event))
+  const point = touches.get(event.pointerId)
+  if (!point) return
+  point.x = event.clientX
+  point.y = event.clientY
+  scheduleDots()
   const events = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : []
   for (const e of events.length ? events : [event]) {
     recognizer.move(event.pointerId, e.clientX, e.clientY, e.timeStamp)
@@ -144,11 +159,13 @@ function onMove(event: PointerEvent) {
 
 function onUp(event: PointerEvent) {
   if (!touches.delete(event.pointerId)) return
+  dots.delete(event.pointerId)
   recognizer.up(event.pointerId, event.timeStamp)
 }
 
 function onCancel(event: PointerEvent) {
   if (!touches.delete(event.pointerId)) return
+  dots.delete(event.pointerId)
   recognizer.cancel(event.pointerId)
 }
 </script>
@@ -172,7 +189,7 @@ function onCancel(event: PointerEvent) {
     <div class="grain pointer-events-none absolute inset-0" />
     <template v-if="settings.showTouches">
       <span
-        v-for="[id, t] in touches"
+        v-for="[id, t] in dots"
         :key="id"
         class="touch-dot pointer-events-none absolute top-0 left-0 size-14 -translate-x-1/2 -translate-y-1/2 rounded-full"
         :style="{ transform: `translate3d(${t.x}px, ${t.y}px, 0)` }"

@@ -53,6 +53,38 @@ async function rail() {
   return { view, fire }
 }
 
+describe('trackpad touch feedback', () => {
+  it('sends motion before the next paint and draws only the latest positions of fingers still down', async () => {
+    const socket = connected()
+    const { default: TrackpadSurface } = await import('../src/components/TrackpadSurface.vue')
+    vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => setTimeout(draw, 16))
+    vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+    const pad = mount(TrackpadSurface, { attachTo: document.body })
+    const el = pad.get('.trackpad').element
+    el.setPointerCapture = () => {}
+    const bounds = vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 50, 300, 400))
+    const fire = (type: string, pointerId: number, clientX: number) =>
+      el.dispatchEvent(new PointerEvent(type, { pointerId, pointerType: 'touch', clientX, clientY: 90 }))
+    fire('pointerdown', 1, 24)
+    for (const x of [32, 49, 83]) fire('pointermove', 1, x)
+    conn.pointer.flush()
+    expect(socket.binary.some(buf => new DataView(buf).getUint8(0) === Op.Move)).toBe(true)
+    expect(bounds).not.toHaveBeenCalled()
+    fire('pointerdown', 2, 100)
+    await settle()
+    expect(bounds).toHaveBeenCalledTimes(1)
+    expect(pad.findAll('.touch-dot')).toHaveLength(2)
+    expect(pad.get('.touch-dot').attributes('style')).toContain('translate3d(73px, 40px, 0)')
+    fire('pointermove', 2, 120)
+    fire('pointerup', 2, 120)
+    fire('pointercancel', 1, 83)
+    await settle()
+    expect(pad.find('.touch-dot').exists()).toBe(false)
+    expect(bounds).toHaveBeenCalledTimes(1)
+    pad.unmount()
+  })
+})
+
 describe('scroll strip', () => {
   it('scrolls with the handle, and keeps scrolling while it is held at an end', async () => {
     const socket = connected()
