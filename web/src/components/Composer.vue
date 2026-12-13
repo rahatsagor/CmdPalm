@@ -8,7 +8,7 @@ import { onPageHidden, useHeldPointers } from '@/lib/heldPointers'
 import { edit, keyDown, keyUp, modifiers, pasteText, tap, tapChar, typeText } from '@/lib/input'
 import { Key } from '@/lib/keys'
 import { settings } from '@/lib/settings'
-import { diff, graphemes } from '@/lib/text'
+import { diff, exceedsCharacters } from '@/lib/text'
 import { startVoice, stopVoice, voice, voiceSupported } from '@/lib/voice'
 import HapticSwitch from './HapticSwitch.vue'
 import ModifierStrip from './ModifierStrip.vue'
@@ -33,7 +33,7 @@ function syncLive(): boolean {
   const change = diff(sent, next)
   if (change.delete === 0 && !change.insert) return true
   // A waiting one-shot modifier turns a single typed character into a shortcut.
-  if (modifiers.pending() && change.delete === 0 && graphemes(change.insert).length === 1 && tapChar(change.insert)) {
+  if (modifiers.pending() && change.delete === 0 && !exceedsCharacters(change.insert, 1) && tapChar(change.insert)) {
     text.value = sent
     return true
   }
@@ -41,7 +41,7 @@ function syncLive(): boolean {
   if (!edit(change.delete, change.insert)) return false
   modifiers.clearLatched()
   sent = next
-  if (graphemes(sent).length > MAX_LIVE) reset()
+  if (exceedsCharacters(sent, MAX_LIVE)) reset()
   return true
 }
 

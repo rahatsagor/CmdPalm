@@ -3,10 +3,23 @@
 
 const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
 
-/** User-perceived characters; one Delete key press removes one of these. */
-export function graphemes(text: string): string[] {
-  if (segmenter) return Array.from(segmenter.segment(text), (s) => s.segment)
-  return Array.from(text)
+/** One Delete removes one user-perceived character. Older browsers fall back to code points. */
+function characterCount(text: string, stopAt = Infinity): number {
+  let count = 0
+  for (const _ of segmenter?.segment(text) ?? text) {
+    if (++count === stopAt) break
+  }
+  return count
+}
+
+export function exceedsCharacters(text: string, limit: number): boolean {
+  return text.length > limit && characterCount(text, limit + 1) > limit
+}
+
+function characterStart(text: string, offset: number): number {
+  if (!offset || offset === text.length) return offset
+  if (segmenter) return segmenter.segment(text).containing(offset)!.index
+  return text.codePointAt(offset - 1)! > 0xffff ? offset - 1 : offset
 }
 
 /**
@@ -31,9 +44,10 @@ export function isTextField(el: Element | null): boolean {
 }
 
 export function diff(previous: string, next: string): { delete: number; insert: string } {
-  const a = graphemes(previous)
-  const b = graphemes(next)
   let common = 0
-  while (common < a.length && common < b.length && a[common] === b[common]) common++
-  return { delete: a.length - common, insert: b.slice(common).join('') }
+  while (common < previous.length && previous[common] === next[common]) common++
+  // An accent, emoji modifier or joiner can change the *last* shared
+  // character. Check its boundary on both sides, not the whole draft.
+  common = Math.min(characterStart(previous, common), characterStart(next, common))
+  return { delete: characterCount(previous.slice(common)), insert: next.slice(common) }
 }

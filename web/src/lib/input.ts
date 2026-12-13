@@ -177,7 +177,7 @@ const MAX_EDIT_DELETE = 4_096
 const textEncoder = new TextEncoder()
 
 export function checkTextLimit(text: string): boolean {
-  if (textEncoder.encode(text).length <= MAX_TEXT_BYTES) return true
+  if (text.length <= MAX_TEXT_BYTES && textEncoder.encode(text).length <= MAX_TEXT_BYTES) return true
   notify('That text is too long to send at once.', 'warning', 'tooLong')
   return false
 }
