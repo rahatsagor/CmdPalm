@@ -115,14 +115,14 @@ const extra = [
 </script>
 
 <template>
-  <div class="no-scrollbar flex h-full flex-col items-center overflow-y-auto px-5 pt-2 pb-6">
-    <div class="flex w-full max-w-md flex-1 flex-col justify-center gap-8">
-      <div class="flex items-center justify-center gap-6">
+  <div class="media no-scrollbar flex h-full flex-col items-center overflow-y-auto px-4 py-3">
+    <div class="controls flex w-full max-w-md flex-1 flex-col justify-center gap-8">
+      <div class="transport flex items-center justify-center gap-6" role="group" aria-label="Playback">
         <button
           v-for="item in transport"
           :key="item.key"
           type="button"
-          class="grid touch-none place-items-center rounded-full transition-all active:scale-95"
+          class="grid touch-none place-items-center rounded-full transition-[scale,opacity] active:scale-95"
           :class="[
             item.key === 'playPause' ? 'size-24 bg-text text-bg' : 'size-16 bg-surface-3 text-text',
             held === item.key && 'scale-95 opacity-80',
@@ -141,11 +141,11 @@ const extra = [
         </button>
       </div>
 
-      <div class="rounded-3xl border border-line bg-surface p-4">
+      <div class="volume min-w-0 rounded-3xl border border-line bg-surface p-4">
         <div class="flex items-center gap-3">
           <button
             type="button"
-            class="grid size-10 shrink-0 place-items-center rounded-full"
+            class="grid size-11 shrink-0 place-items-center rounded-full"
             :class="muted ? 'bg-bad/15 text-bad' : 'bg-surface-3 text-text'"
             :aria-label="muted ? 'Unmute' : 'Mute'"
             :aria-pressed="muted"
@@ -155,7 +155,7 @@ const extra = [
           </button>
           <input
             v-if="state.volume"
-            class="slider flex-1"
+            class="slider min-w-0 flex-1"
             type="range"
             min="0"
             max="1"
@@ -163,6 +163,7 @@ const extra = [
             :value="local"
             :style="{ '--fill': `${local * 100}%` }"
             aria-label="Volume"
+            :aria-valuetext="`${Math.round(local * 100)}%`"
             @pointerdown="dragging = true"
             @pointerup="dragging = false"
             @pointercancel="cancelVolume"
@@ -174,7 +175,7 @@ const extra = [
               v-for="key in ['volumeDown', 'volumeUp'] as const"
               :key="key"
               type="button"
-              class="h-10 flex-1 touch-none rounded-xl bg-surface-3 text-[18px]"
+              class="h-11 flex-1 touch-none rounded-xl bg-surface-3 text-[18px]"
               :aria-label="key === 'volumeUp' ? 'Volume up' : 'Volume down'"
               @pointerdown="down(key, $event)"
               @pointerup="up(key, $event)"
@@ -185,17 +186,17 @@ const extra = [
               {{ key === 'volumeUp' ? '+' : '−' }}
             </button>
           </div>
-          <span v-if="state.volume" class="w-9 text-right text-[13px] text-muted tabular-nums">{{ Math.round(local * 100) }}</span>
+          <span v-if="state.volume" class="w-10 text-right text-[13px] text-muted tabular-nums">{{ Math.round(local * 100) }}%</span>
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-2">
+      <div class="extra grid min-w-0 grid-cols-2 gap-2">
         <button
           v-for="item in extra"
           :key="item.key"
           type="button"
-          class="flex h-14 touch-none items-center gap-3 rounded-2xl border border-line px-4 text-left text-[14px] transition-colors"
-          :class="held === item.key ? 'bg-surface-3' : 'bg-surface'"
+          class="flex h-14 touch-none items-center gap-3 rounded-2xl border border-line px-4 text-left text-[14px] whitespace-nowrap transition-colors"
+          :class="held === item.key ? 'bg-accent-soft text-accent' : 'bg-surface'"
           :aria-label="item.name"
           @pointerdown="down(item.key, $event)"
           @pointerup="up(item.key, $event)"
@@ -203,10 +204,56 @@ const extra = [
           @lostpointercapture.self="up(item.key, $event)"
           @click="activate(item.key, $event)"
         >
-          <component :is="item.icon" :size="19" class="shrink-0 text-muted" />
+          <component :is="item.icon" :size="19" class="shrink-0" :class="held !== item.key && 'text-muted'" />
           {{ item.label }}
         </button>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.media { container: media / size; }
+@container media (height < 450px) {
+  .controls { gap: 1rem; }
+  .volume { padding: 0.625rem; }
+  .transport { gap: 1rem; }
+  .transport button { width: 3rem; height: 3rem; }
+  .transport button:nth-child(2) { width: 4.5rem; height: 4.5rem; }
+}
+@container media (width >= 430px) and (height < 450px) {
+  .controls {
+    display: grid;
+    max-width: 51rem;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto;
+    align-content: center;
+    align-items: center;
+    column-gap: clamp(1rem, 4cqw, 2rem);
+  }
+  .extra { grid-column: 2; grid-row: 1 / 3; }
+}
+@container media (width < 325px) or ((width >= 430px) and (width < 690px) and (height < 450px)) {
+  .extra button { justify-content: center; gap: 0.5rem; padding-inline: 0.25rem; font-size: 13px; }
+}
+@container media (width >= 430px) and (width < 560px) and (height < 450px) {
+  .extra button { flex-direction: column; gap: 0.25rem; }
+}
+/* With very little height, keep each pair together in a column. Most of
+   these buttons repeat on hold, so swiping across them can't scroll. */
+@container media (width < 430px) and (height < 355px) {
+  .controls { gap: clamp(4px, 6cqh - 8px, 16px); }
+  .transport button:nth-child(2) { width: clamp(52px, 25cqh, 72px); height: auto; aspect-ratio: 1; }
+  .volume { padding: 2px 8px; }
+  .extra { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, auto); grid-auto-flow: column; gap: 6px; }
+  .extra button {
+    height: clamp(44px, 21cqh, 56px);
+    flex-direction: column;
+    justify-content: center;
+    padding-inline: 2px;
+    gap: 2px;
+    font-size: 12px;
+    line-height: 1.1;
+  }
+}
+</style>

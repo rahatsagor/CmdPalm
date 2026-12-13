@@ -111,6 +111,7 @@ describe('MediaView', () => {
     await vi.advanceTimersByTimeAsync(80)
     const updates = () => socket.sent.filter(m => m.t === 'volume')
     expect(updates().at(-1)).toMatchObject({ value: 0.7, muted: false })
+    expect(slider.attributes('aria-valuetext')).toBe('70%')
 
     await slider.setValue('0.5')
     await slider.setValue('0.45')
