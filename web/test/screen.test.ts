@@ -177,6 +177,25 @@ describe('receive-only display viewing', () => {
     expect(video.srcObject).toBeNull()
   })
 
+  it('keeps embedded controls held across a display list refresh and releases them on leaving', async () => {
+    const socket = connect()
+    const { Key, keyDown, keyUp } = await import('../src/lib/input')
+    const releases = () => socket.sent.filter(message => message.t === 'release')
+    library.activateScreen(video)
+    list(socket)
+    keyDown(1, Key.A)
+    library.refreshDisplays()
+    list(socket)
+    keyUp(1)
+    expect(releases()).toHaveLength(0)
+    expect(socket.sent.filter(message => message.t === 'key').map(message => message.down)).toEqual([true, false])
+
+    keyDown(2, Key.A)
+    library.deactivateScreen()
+    library.deactivateScreen()
+    expect(releases()).toHaveLength(1)
+  })
+
   it('releases video and stops renewing its lease when the cached page deactivates', async () => {
     const socket = connect()
     library.activateScreen(video)
@@ -184,9 +203,10 @@ describe('receive-only display viewing', () => {
     await library.startViewing()
     vi.advanceTimersByTime(2_100)
     expect(socket.sent.filter(message => message.t === 'displayAlive')).toHaveLength(3)
+    const before = socket.sent.length
     library.deactivateScreen()
     expect(FakePeer.all[0]!.closed).toBe(true)
-    expect(socket.sent.filter(message => message.t === 'displayStop')).toHaveLength(1)
+    expect(socket.sent.slice(before).map(message => message.t)).toEqual(['displayStop', 'release'])
     vi.advanceTimersByTime(2_100)
     expect(socket.sent.filter(message => message.t === 'displayAlive')).toHaveLength(3)
   })

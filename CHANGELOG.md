@@ -39,6 +39,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Pin a live Display preview while using other tabs. Drag it or tap the grip to move it, tap the picture to open Display, or go fullscreen and return to the same tab.
 - Rotate the fullscreen picture left or right to use the long edge of your phone without switching to landscape. Tap the angle to return upright.
 - The pinned picture fits over the trackpad instead of covering the typing panel or Send. Its buttons line up in one row when space is tight.
+- Checking for displays no longer releases a held key or triggers an extra vibration.
 - Opening the fullscreen display turns off the microphone, cancels pending pastes and stops held controls on the tab it covers.
 - Tap to click now works by default in fullscreen. Use **Touch** to switch to view only. The smaller preview still needs **Tap display to click** in Display options.
 - Double-tap an item to open it. In fullscreen, swipe to scroll, hold and lift to right-click, or hold and move to drag. Pinch and pan with two fingers to adjust only the picture.

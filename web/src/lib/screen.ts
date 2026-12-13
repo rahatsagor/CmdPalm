@@ -101,9 +101,10 @@ function closeStream(notify = true) {
 
 export function stopViewing(message = '', notify = true) {
   const wasViewing = closeStream(notify)
-  if (wasViewing || screen.active) releaseAll()
+  if (wasViewing) releaseAll()
   screen.status = screen.displays.length ? 'ready' : 'idle'
   screen.message = message
+  return wasViewing
 }
 
 function fail(message: string) {
@@ -291,12 +292,13 @@ export function activateScreen(element: HTMLVideoElement, image?: HTMLCanvasElem
 }
 
 export function deactivateScreen() {
+  if (!screen.active) return
   screen.active = false
   listId = null
   clearTimeout(listTimeout)
   cancelAccessRequest()
-  stopViewing()
-  releaseAll()
+  // The embedded keyboard and trackpad also work before a stream starts.
+  if (!stopViewing()) releaseAll()
   video = null
   picture = null
 }
