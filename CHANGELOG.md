@@ -34,6 +34,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Late clipboard and dictation results no longer type into another window after you leave the typing panel, pause control or disconnect.
 - Turn on **Simple typing layout** in Keyboard settings to make more room for the trackpad. On short screens, the extra key rows tuck away automatically so you can still reach the typing controls.
 - Live typing keeps unsent edits for review after reconnecting. Switching tabs starts a fresh edit so corrections won’t backspace over another window’s text.
+- When the Mac restarts sharing, the phone stops sending input and starts reconnecting without waiting for the old connection to close. The latency reading resets with the connection.
 - New Home Screen shortcuts use a short label based on the Mac’s name so you can tell your Macs apart.
 - Pin a live Display preview while using other tabs. Drag it or tap the grip to move it, tap the picture to open Display, or go fullscreen and return to the same tab.
 - Rotate the fullscreen picture left or right to use the long edge of your phone without switching to landscape. Tap the angle to return upright.

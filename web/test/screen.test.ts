@@ -206,13 +206,14 @@ describe('receive-only display viewing', () => {
     expect(library.screen.status).toBe('ready')
   })
 
-  it.each(['pause', 'revoke', 'disconnect'] as const)('stops promptly on %s', async reason => {
+  it.each(['pause', 'revoke', 'disconnect', 'restart'] as const)('stops promptly on %s', async reason => {
     const socket = connect()
     library.activateScreen(video)
     list(socket)
     await library.startViewing()
     if (reason === 'pause') socket.receive({ t: 'paused', paused: true })
     else if (reason === 'revoke') socket.receive({ t: 'displayAccess', allowed: false })
+    else if (reason === 'restart') socket.receive({ t: 'bye', reason: 'Restarting.', reconnect: true })
     else socket.drop()
     expect(FakePeer.all[0]!.closed).toBe(true)
     expect(video.srcObject).toBeNull()

@@ -95,10 +95,12 @@ describe('settings feature tabs', () => {
   })
 
   it('keeps Mac details above the feature tabs, device actions below, and edits saved between tabs', async () => {
-    connection.state.latency = 8
     await settings()
     expect(document.querySelectorAll('[aria-label="Feature settings"] button')).toHaveLength(5)
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.textContent).not.toContain('Connected ·')
+    connection.state.latency = 8
+    await nextTick()
     expect(dialog.textContent).toContain('CmdPalm 1.0 · Connected · 8 ms')
     expect(dialog.textContent).toContain('Not encrypted')
     expect(dialog.textContent).toContain('Others on this Wi-Fi')

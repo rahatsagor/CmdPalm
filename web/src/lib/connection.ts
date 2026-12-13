@@ -63,7 +63,7 @@ export const state = reactive({
   sessionKey: '',
   denied: null as { reason: DenyReason; retryAfter?: number } | null,
   byeReason: '',
-  latency: 0,
+  latency: null as number | null,
   attempts: 0,
   notices: [] as Notice[],
   apps: [] as AppEntry[],
@@ -90,7 +90,7 @@ let lastHeard = 0
 /** When the current socket was created. */
 let openedAt = 0
 let pingId = 0
-let pingSent = new Map<number, number>()
+const pingSent = new Map<number, number>()
 let noticeId = 0
 let actionId = 0
 const pendingActions = new Map<number, { resolve: (r: { ok: boolean; message?: string }) => void; timer: ReturnType<typeof setTimeout> }>()
@@ -131,6 +131,8 @@ function settleActions() {
 
 function teardown() {
   clearTimers()
+  pingSent.clear()
+  state.latency = null
   if (ws) {
     ws.onopen = ws.onclose = ws.onmessage = ws.onerror = null
     try {
@@ -319,12 +321,14 @@ function handle(message: ServerMessage) {
       state.denied = { reason: message.reason, retryAfter: message.retryAfter }
       state.status = message.reason === 'unknown' ? 'idle' : 'denied'
       if (message.reason === 'unknown') state.byeReason = 'This device is no longer paired with the Mac. Pair it again.'
+      pendingAuth = null
+      teardown()
       break
     case 'pong': {
       const sent = pingSent.get(message.id)
-      if (sent) {
+      if (sent !== undefined) {
         const rtt = performance.now() - sent
-        state.latency = state.latency ? Math.round(state.latency * 0.7 + rtt * 0.3) : Math.round(rtt)
+        state.latency = Math.round(state.latency === null ? rtt : state.latency * 0.7 + rtt * 0.3)
         pingSent.delete(message.id)
       }
       break
@@ -371,7 +375,9 @@ function handle(message: ServerMessage) {
     }
     case 'bye':
       state.byeReason = message.reason
-      if (!message.reconnect) {
+      // The server has already stopped processing input. Don't wait for TCP close.
+      if (message.reconnect) connectionLost()
+      else {
         // Disconnected or removed on the Mac: only the person here reconnects.
         teardown()
         state.status = 'idle'
@@ -395,12 +401,10 @@ function handle(message: ServerMessage) {
 
 function startHeartbeat() {
   clearInterval(heartbeat)
-  pingSent = new Map()
   heartbeat = setInterval(() => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return
-    if (Date.now() - lastHeard > DEAD_AFTER_MS) {
-      // The socket looks open but nothing is arriving (Wi-Fi dropped). Its
-      // close handshake can take a minute on a half-open link, so don't wait.
+    if (!ws) return
+    if (ws.readyState !== WebSocket.OPEN || Date.now() - lastHeard > DEAD_AFTER_MS) {
+      // A lost Wi-Fi link can leave a socket stuck open or closing for a minute.
       connectionLost()
       return
     }

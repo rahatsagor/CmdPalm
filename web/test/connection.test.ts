@@ -111,6 +111,35 @@ describe('reconnecting', () => {
     expect(FakeSocket.all).toHaveLength(2)
   })
 
+  it('does not wait forever on a closing socket with no close event', () => {
+    const socket = connected()
+    socket.close()
+    vi.advanceTimersByTime(2000)
+    expect(conn.state.status).toBe('reconnecting')
+    vi.advanceTimersByTime(1000)
+    expect(last()).not.toBe(socket)
+  })
+
+  it('reports only round trips measured on the current connection', () => {
+    const measure = (socket: FakeSocket, ms: number) => {
+      vi.advanceTimersByTime(2000)
+      const ping = socket.sent.at(-1) as { id: number }
+      vi.advanceTimersByTime(ms)
+      socket.receive({ t: 'pong', id: ping.id })
+    }
+    const first = connected()
+    measure(first, 180)
+    expect(conn.state.latency).toBe(180)
+    first.drop()
+    conn.reconnectSoon()
+    const next = last()
+    next.open()
+    next.receive(welcome)
+    expect(conn.state.latency).toBeNull()
+    measure(next, 5)
+    expect(conn.state.latency).toBe(5)
+  })
+
   it('gives up on a socket that never opens and tries again', () => {
     conn.connect()
     expect(conn.state.status).toBe('connecting')
@@ -225,13 +254,33 @@ describe('pairing on a slow network', () => {
 })
 
 describe('bye', () => {
-  it('reconnects on its own when the Mac restarts its server', () => {
+  it('stops accepting input and retries on a restart notice, even if the close handshake stalls', async () => {
     const first = connected()
+    const pending = conn.runAction({ kind: 'system', name: 'missionControl' })
     first.receive({ t: 'bye', reason: 'The Mac stopped sharing.', reconnect: true })
-    first.drop()
     expect(conn.state.status).toBe('reconnecting')
-    vi.advanceTimersByTime(1000)
+    expect(conn.send({ t: 'button', op: 'click', button: 'left' })).toBe(false)
+    await expect(pending).resolves.toMatchObject({ ok: false })
+    vi.advanceTimersByTime(500)
     expect(FakeSocket.all).toHaveLength(2)
+    last().open()
+    last().receive(welcome)
+    first.drop()
+    vi.advanceTimersByTime(1000)
+    expect(conn.state.status).toBe('connected')
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('does not replay a one-time pairing code on a restart', () => {
+    localStorage.clear()
+    conn.connect({ method: 'pair', code: 'abc' })
+    last().open()
+    last().receive(welcome)
+    last().receive({ t: 'bye', reason: 'Restarting.', reconnect: true })
+    vi.advanceTimersByTime(10_000)
+    expect(conn.state.status).toBe('idle')
+    expect(conn.state.byeReason).toBe('Restarting.')
+    expect(FakeSocket.all).toHaveLength(1)
   })
 
   it('stays disconnected when the Mac disconnects this device', () => {

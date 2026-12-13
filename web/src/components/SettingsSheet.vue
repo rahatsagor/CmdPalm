@@ -42,6 +42,10 @@ const CopySettingsSheet = lazy(() => import('./CopySettingsSheet.vue'))
 const BackupSheet = lazy(() => import('./BackupSheet.vue'))
 const emit = defineEmits<{ close: [] }>()
 const secure = computed(() => state.features.secure || location.protocol === 'https:')
+const connectionLabel = computed(() => {
+  if (state.status !== 'connected') return 'Reconnecting…'
+  return state.latency === null ? 'Connected' : `Connected · ${state.latency || '<1'} ms`
+})
 const dictationHelp = computed(() => {
   if (state.features.voice && voiceSupported()) {
     return 'Dictation is ready. Tap the microphone on the Trackpad or in the typing panel to dictate onto your Mac.'
@@ -143,7 +147,7 @@ const times = (v: number) => `${v.toFixed(1)}×`
         <div class="min-w-0 flex-1">
           <div class="truncate text-[16px] font-semibold">{{ state.hostName || 'Mac' }}</div>
           <div class="text-[13px] text-muted">
-            CmdPalm {{ state.hostVersion }} · {{ state.status === 'connected' ? `Connected · ${state.latency || '<1'} ms` : 'Reconnecting…' }}
+            CmdPalm {{ state.hostVersion }} · {{ connectionLabel }}
           </div>
         </div>
         <span
