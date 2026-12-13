@@ -101,6 +101,33 @@ describe('receive-only display viewing', () => {
     expect(receiver.jitterBufferTarget).toBe(0)
   })
 
+  it('keeps buffered video from reenabling clicks or extending an interrupted video connection', async () => {
+    const socket = connect()
+    connection.state.features.displayTap = true
+    library.activateScreen(video)
+    list(socket)
+    await library.startViewing()
+    const rtc = FakePeer.all[0]!
+    const change = (state: string) => { rtc.connectionState = state; rtc.onconnectionstatechange!() }
+    rtc.ontrack!({ track: { stop: vi.fn() }, streams: [Object.assign(new MediaStream(), { getTracks: () => [] })] })
+    video.dispatchEvent(new Event('playing'))
+    change('disconnected')
+    change('connecting')
+    video.dispatchEvent(new Event('playing'))
+    expect(library.screen.message).toContain('interrupted')
+    expect(library.tapDisplay(0.5, 0.5)).toBe(false)
+    library.focusDisplay()
+    expect(socket.sent.filter(m => m.t === 'displayTap' || m.t === 'displayFocus')).toHaveLength(0)
+    change('connected')
+    expect(library.tapDisplay(0.5, 0.5)).toBe(true)
+    change('disconnected')
+    vi.advanceTimersByTime(4000)
+    change('connecting')
+    change('disconnected')
+    vi.advanceTimersByTime(1000)
+    expect(rtc.closed).toBe(true)
+  })
+
   it('ignores a late answer, stop, and track from the previous viewer', async () => {
     const socket = connect()
     library.activateScreen(video)

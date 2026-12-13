@@ -39,7 +39,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Rotate the fullscreen picture left or right to use the long edge of your phone without switching to landscape. Tap the angle to return upright.
 - The pinned picture fits over the trackpad instead of covering the typing panel or Send. Its buttons line up in one row when space is tight.
 - Opening the fullscreen display turns off the microphone, cancels pending pastes and stops held controls on the tab it covers.
-- Turn on **Tap display to click** in Display options to click directly on the live picture. Taps during a video interruption or resolution change are ignored.
+- Tap to click now works by default in fullscreen. Use **Touch** to switch to view only. The smaller preview still needs **Tap display to click** in Display options.
+- Buffered frames no longer turn clicks back on while the video connection is interrupted.
 - Touch and hold an open app in Apps to move its front window to another display. Refresh the list right there after connecting a monitor, or see what to do if the window can’t move.
 - Link Deck pages to Mac apps and turn on **Follow active app** to show the right shortcuts automatically. Pin a page to keep it in view, or add a starter page for Keynote or VS Code.
 - Deck stops following Mac apps in the background or while control is paused. Following also resumes if another device removes the page you were editing.

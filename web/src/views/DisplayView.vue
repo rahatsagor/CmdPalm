@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Grip, LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcwSquare, RotateCwSquare, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
+import { Eye, Grip, Hand, LocateFixed, Maximize, Minimize, Monitor, Pin, Play, RefreshCw, RotateCcwSquare, RotateCwSquare, Settings2, Square, X, ZoomIn, ZoomOut } from '@lucide/vue'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch, watchPostEffect } from 'vue'
 import DisplayPreferences from '@/components/DisplayPreferences.vue'
 import ScrollRail from '@/components/ScrollRail.vue'
@@ -8,6 +8,7 @@ import Sheet from '@/components/Sheet.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { notify, state as connection } from '@/lib/connection'
 import { viewerFullscreen as fullView } from '@/lib/display'
+import { haptic } from '@/lib/haptics'
 import { releaseAll } from '@/lib/input'
 import { activeTrackpad } from '@/lib/layout'
 import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing, tapDisplay } from '@/lib/screen'
@@ -100,7 +101,45 @@ const floatStyle = computed(() => {
 
 const streaming = computed(() => screen.status === 'connecting' || screen.status === 'live')
 const live = computed(() => screen.status === 'live')
-const directTap = computed(() => !floatingCard.value && !options.value && !screen.message && settings.displayTapToClick && connection.features.displayTap && connection.features.permission)
+const touchUnavailable = computed(() => {
+  if (!connection.features.displayTap) return 'Update CmdPalm on the Mac to click on the picture.'
+  if (!connection.features.permission) return 'Allow CmdPalm in System Settings → Privacy & Security → Accessibility on the Mac.'
+  return ''
+})
+const directTap = computed(() => live.value && !floatingCard.value && !options.value && !screen.message && !touchUnavailable.value
+  && (fullView.value ? settings.fullscreenTouch : settings.displayTapToClick))
+const touchHint = ref('')
+const touchMark = ref<Point>()
+let hintTimer: ReturnType<typeof setTimeout> | undefined
+let markTimer: ReturnType<typeof setTimeout> | undefined
+
+function showHint(text: string) {
+  clearTimeout(hintTimer)
+  touchHint.value = text
+  hintTimer = setTimeout(() => { touchHint.value = '' }, 3200)
+}
+
+function toggleTouch() {
+  if (touchUnavailable.value) { showHint(touchUnavailable.value); return }
+  settings.fullscreenTouch = !settings.fullscreenTouch
+  showHint(settings.fullscreenTouch ? 'Tap the picture to click on the Mac.' : 'View only. Pinch to zoom and drag to pan.')
+}
+
+function markTouch(x: number, y: number) {
+  if (!settings.showTouches || !preview.value) return
+  const bounds = preview.value.getBoundingClientRect()
+  touchMark.value = { x: x - bounds.left, y: y - bounds.top }
+  clearTimeout(markTimer)
+  markTimer = setTimeout(() => { touchMark.value = undefined }, 240)
+}
+
+function clearFeedback() {
+  clearTimeout(hintTimer)
+  clearTimeout(markTimer)
+  touchMark.value = undefined
+  touchHint.value = ''
+}
+
 const wide = computed(() => size.width >= 640 && size.width > size.height * 1.3)
 const display = computed(selectedDisplay)
 const previewLength = computed(() => {
@@ -195,6 +234,7 @@ function enterFullscreen() {
 }
 function leaveFullscreen(restoreFocus = true) {
   const wasFull = fullView.value
+  clearFeedback()
   fullView.value = false
   if (rotation.value) rotateDisplay(0)
   fullscreenObserver?.disconnect(); fullscreenObserver = undefined
@@ -232,6 +272,7 @@ onMounted(() => {
   if (preview.value) observer.observe(preview.value)
   document.addEventListener('fullscreenchange', fullscreenChanged)
   addEventListener('keydown', fullscreenKeys, true)
+  addEventListener('blur', resetGesture)
   activate()
 })
 onActivated(activate)
@@ -240,6 +281,7 @@ onBeforeUnmount(() => {
   leaveFullscreen(false); observer?.disconnect(); deactivateScreen()
   document.removeEventListener('fullscreenchange', fullscreenChanged)
   removeEventListener('keydown', fullscreenKeys, true)
+  removeEventListener('blur', resetGesture)
 })
 
 function resetGesture() { pointers.clear(); gesture = undefined; tap = undefined }
@@ -248,6 +290,7 @@ function rotateDisplay(degrees: number) {
   rotation.value = (degrees + 360) % 360
   resetZoom()
 }
+watch(directTap, () => { resetGesture(); clearFeedback() }, { flush: 'sync' })
 watch(() => [settings.displayId, settings.displayQuality], () => { stopViewing(); resetZoom() }, { flush: 'sync' })
 watch(() => screen.status, (status) => {
   if (status !== 'live') resetZoom()
@@ -409,7 +452,11 @@ function beginGesture() {
 }
 function down(event: PointerEvent) {
   if (floatingCard.value || !live.value || event.button !== 0 || (event.target as HTMLElement).closest('button')) return
-  tap = pointers.size === 0 && directTap.value && pointOnDisplay(event.clientX, event.clientY)
+  const onPicture = pointers.size === 0 && pointOnDisplay(event.clientX, event.clientY)
+  if (onPicture && fullView.value && !directTap.value && !screen.message) {
+    showHint(touchUnavailable.value || 'Turn on Touch below to control the Mac.')
+  }
+  tap = onPicture && directTap.value
     ? { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp }
     : undefined
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
@@ -452,7 +499,10 @@ function up(event: PointerEvent) {
       && event.timeStamp - pressed.time <= TAP_DURATION_MS
       && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= TAP_SLOP) {
       const point = pointOnDisplay(event.clientX, event.clientY)
-      if (point) tapDisplay(point.x, point.y)
+      if (point && tapDisplay(point.x, point.y)) {
+        markTouch(event.clientX, event.clientY)
+        haptic('select')
+      }
     }
   }
   pointers.delete(event.pointerId)
@@ -598,7 +648,13 @@ function up(event: PointerEvent) {
           </template>
           <button v-if="screen.needsPlay" type="button" class="flex min-h-11 items-center gap-2 rounded-full bg-accent px-4 text-[13px] font-semibold text-accent-text" @click="playViewing"><Play :size="16" />Show display</button>
         </div>
-        <p v-if="live && screen.message && !floatingCard" class="absolute top-2 right-2 left-2 rounded-lg bg-black/75 px-3 py-2 text-center text-[12px] text-white" role="status">{{ screen.message }}</p>
+        <span
+          v-if="touchMark"
+          aria-hidden="true"
+          class="pointer-events-none absolute size-8 -translate-1/2 rounded-full border-2 border-white bg-accent/40 ring-2 ring-black/60"
+          :style="{ left: `${touchMark.x}px`, top: `${touchMark.y}px` }"
+        />
+        <p v-if="live && !floatingCard && (screen.message || touchHint)" class="pointer-events-none absolute top-2 right-2 left-2 mx-auto max-w-sm rounded-lg bg-black/80 px-3 py-2 text-center text-[13px] text-white" role="status">{{ screen.message || touchHint }}</p>
         <div v-if="floating" v-show="!fullView" class="absolute inset-0 text-white">
           <div v-if="!live || screen.message" class="absolute inset-0 grid place-items-center bg-black/60 px-11 text-center text-[12px]" role="status">
             {{ screen.needsPlay ? 'Tap to open' : live ? 'Interrupted' : 'Connecting…' }}
@@ -636,12 +692,27 @@ function up(event: PointerEvent) {
           </button>
         </div>
         </div>
-        <div v-if="live && !compactPreview && !floatingCard" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
+        <div v-if="live && !compactPreview && !floatingCard" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1" :class="{ 'fullscreen-tools': fullView }">
+          <button
+            v-if="fullView"
+            type="button"
+            class="flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-semibold disabled:opacity-50"
+            :class="directTap ? 'bg-accent-soft text-accent' : 'bg-white/10 text-white'"
+            aria-label="Fullscreen touch"
+            :aria-pressed="directTap"
+            :disabled="!!screen.message"
+            :title="touchUnavailable || (directTap ? 'Switch to view only' : 'Control the Mac by touch')"
+            @click="toggleTouch"
+          >
+            <Hand v-if="directTap" :size="16" /><Eye v-else :size="16" />
+            {{ touchUnavailable ? 'View only' : directTap ? 'Touch on' : 'Touch off' }}
+          </button>
           <button
             type="button"
-            class="flex min-h-11 items-center gap-1.5 rounded-xl bg-black/70 px-2.5 text-[12px] text-white disabled:opacity-40"
-            :disabled="!connection.features.permission"
+            class="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-black/70 px-2.5 text-[12px] text-white disabled:opacity-40"
+            :disabled="!connection.features.permission || !!screen.message"
             aria-label="Move the Mac pointer to this display"
+            title="Move the Mac pointer to this display"
             @click="focusDisplay"
           ><LocateFixed :size="16" /><span class="pointer-label">Pointer here</span></button>
           <div class="flex items-center rounded-xl bg-black/70 text-white">
@@ -695,5 +766,11 @@ function up(event: PointerEvent) {
 .pointer-label { display: none; }
 @container (min-width: 300px) {
   .pointer-label { display: inline; }
+}
+@container (width < 368px) {
+  .fullscreen-tools .pointer-label { display: none; }
+}
+@container (width < 300px) {
+  .fullscreen-tools { padding-inline: 0; }
 }
 </style>

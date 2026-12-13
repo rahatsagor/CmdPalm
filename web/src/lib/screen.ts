@@ -203,7 +203,7 @@ export async function startViewing() {
       renderer = new ScreenImageRenderer(picture!, () => {
         clearTimeout(timeout)
         screen.status = 'live'
-        screen.message = ''
+        if (disconnected === undefined) screen.message = ''
       }, fail)
       data.onmessage = event => {
         if (current !== generation || !canView()) return
@@ -234,7 +234,7 @@ export async function startViewing() {
           if (current !== generation || !canView()) return
           clearTimeout(timeout)
           screen.status = 'live'
-          screen.message = ''
+          if (disconnected === undefined) screen.message = ''
           screen.needsPlay = false
         }
         void playViewing()
@@ -242,15 +242,19 @@ export async function startViewing() {
     }
     rtc.onconnectionstatechange = () => {
       if (current !== generation) return
-      clearTimeout(disconnected)
       if (rtc.connectionState === 'failed' || rtc.connectionState === 'closed') {
         fail('The video connection ended. Check your Wi-Fi or VPN, then start viewing again.')
       } else if (rtc.connectionState === 'disconnected') {
+        if (disconnected !== undefined) return
         screen.message = 'Video connection interrupted…'
         disconnected = setTimeout(() => {
           if (current === generation) fail('The video connection was lost. Start viewing again when your network is ready.')
         }, 5_000)
-      } else if (rtc.connectionState === 'connected') screen.message = ''
+      } else if (rtc.connectionState === 'connected') {
+        clearTimeout(disconnected)
+        disconnected = undefined
+        screen.message = ''
+      }
     }
     timeout = setTimeout(() => {
       if (current === generation) fail('Video did not start. Check Screen Recording permission on the Mac and that your network allows a direct video connection.')
@@ -273,14 +277,18 @@ export async function startViewing() {
   }
 }
 
+function interactiveStream() {
+  return screen.status === 'live' && canView() && !screen.message && disconnected === undefined && connection.features.permission ? streamId : null
+}
+
 export function focusDisplay() {
-  if (streamId !== null && screen.status === 'live' && connection.features.permission) send({ t: 'displayFocus', id: streamId })
+  const id = interactiveStream()
+  if (id !== null) send({ t: 'displayFocus', id })
 }
 
 export function tapDisplay(x: number, y: number) {
-  if (streamId !== null && screen.status === 'live' && canView() && connection.features.displayTap && connection.features.permission) {
-    send({ t: 'displayTap', id: streamId, x, y })
-  }
+  const id = interactiveStream()
+  return id !== null && !!connection.features.displayTap && send({ t: 'displayTap', id, x, y })
 }
 
 export function activateScreen(element: HTMLVideoElement, image?: HTMLCanvasElement) {

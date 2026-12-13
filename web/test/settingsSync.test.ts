@@ -278,6 +278,16 @@ describe('copying from another device', () => {
     expect(saves(socket)[0]).toMatchObject({ settings: { settings: { quickActions, showQuickActions: true } } })
   })
 
+  it('copies the fullscreen touch preference without changing how the smaller preview behaves', async () => {
+    const socket = connect()
+    prefs.settings.displayTapToClick = true
+    const result = await preview(socket, { fullscreenTouch: false })
+    expect(sync.copyFrom(result, { categories: ['display'], keyboards: [] })).toBe(true)
+    expect(prefs.settings.fullscreenTouch).toBe(false)
+    expect(prefs.settings.displayTapToClick).toBe(true)
+    expect(saves(socket).at(-1)).toMatchObject({ settings: { settings: { fullscreenTouch: false } } })
+  })
+
   it('copies only checked settings, keeps newer missing preferences and saves as this device’s own', async () => {
     const socket = connect()
     prefs.settings.keepAwake = false

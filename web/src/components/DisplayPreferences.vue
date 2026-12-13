@@ -36,14 +36,20 @@ const qualities = [
       { value: 'keyboard', label: 'Keyboard' },
     ]"
   />
-  <Toggle
-    v-if="state.features.displayTap"
-    v-model="settings.displayTapToClick"
-    label="Tap display to click"
-    :hint="state.features.permission
-      ? 'Tap the live picture to click there on the Mac. Tapping a floating preview opens Display instead.'
-      : 'To click on the Mac, allow CmdPalm in System Settings → Privacy & Security → Accessibility.'"
-  />
+  <template v-if="state.features.displayTap">
+    <Toggle
+      v-model="settings.fullscreenTouch"
+      label="Fullscreen touch"
+      :hint="state.features.permission
+        ? 'Tap the fullscreen picture to click on the Mac. Use the Touch button to switch this off while watching.'
+        : 'To click on the Mac, allow CmdPalm in System Settings → Privacy & Security → Accessibility.'"
+    />
+    <Toggle
+      v-model="settings.displayTapToClick"
+      label="Tap display to click"
+      hint="Also click on the smaller picture in Display. Tapping a floating preview always opens Display instead."
+    />
+  </template>
   <fieldset class="mt-3 min-w-0">
     <legend class="mb-2 text-[15px] font-medium">Viewing quality</legend>
     <button

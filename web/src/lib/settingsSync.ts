@@ -47,7 +47,7 @@ export const COPY_CATEGORIES = [
   { id: 'deck', label: 'Deck', hint: 'Button size and following the active app', keys: ['deckButtonSize', 'deckFollowApp'] },
   {
     id: 'display', label: 'Display', hint: 'Viewing controls, quality and preview space',
-    keys: ['displayControls', 'displayQuality', 'displaySplit', 'displayId', 'displayTapToClick'],
+    keys: ['displayControls', 'displayQuality', 'displaySplit', 'displayId', 'displayTapToClick', 'fullscreenTouch'],
   },
   {
     id: 'appearance', label: 'Appearance and feedback', hint: 'Theme, haptics and screen preferences',
@@ -95,10 +95,11 @@ function fnv1a(text: string): number {
 const starterActions = defaultSettings().quickActions
 function signature(payload: SyncedSettings) {
   // An upgrade alone must not look like a local edit and overwrite newer Mac settings.
-  const { showQuickActions, quickActions, ...previous } = payload.settings
-  const prefs = !showQuickActions && equalJson(quickActions, starterActions) ? previous : payload.settings
+  const { fullscreenTouch, ...withActions } = payload.settings
+  const { showQuickActions, quickActions, ...previous } = withActions
+  const prefs = !showQuickActions && equalJson(quickActions, starterActions) ? previous : withActions
   // The built-in keyboards get fresh random ids until first edited.
-  return fnv1a(JSON.stringify(prefs) + JSON.stringify(
+  return fnv1a(JSON.stringify(fullscreenTouch ? prefs : { ...prefs, fullscreenTouch }) + JSON.stringify(
     payload.keyboards.map((board) => ({ ...board, id: undefined, keys: board.keys.map((key) => ({ ...key, id: undefined })) })),
   ))
 }

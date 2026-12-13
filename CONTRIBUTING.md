@@ -192,6 +192,10 @@ fullscreen entry/exit, stopping, switching modes, and background cleanup.
 Check fullscreen keyboard entry and exit, then rotate between portrait and
 landscape while viewing. Hidden navigation must remain inaccessible, and
 normal controls must work again after Exit or Stop.
+Start from default settings, not a preconfigured preview. Check that a tap
+on the live picture clicks only in fullscreen, including from the pinned
+card. Switch Touch off, reenter fullscreen, and verify it stays off without
+changing the preview setting. With Accessibility off, check the guidance.
 With the phone upright, turn the fullscreen picture both ways. Check that the
 whole image fits, taps still hit the right pixels, black bars ignore taps,
 and pinch and pan follow your fingers. Fit keeps the angle; tapping the angle

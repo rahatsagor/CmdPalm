@@ -60,6 +60,7 @@ export interface Settings {
   displaySplit: number
   displayId: string
   displayTapToClick: boolean
+  fullscreenTouch: boolean
   keyRepeat: boolean
   textMode: TextMode
   liveTyping: boolean
@@ -144,6 +145,7 @@ export function defaultSettings(): Settings {
     displaySplit: 0.48,
     displayId: '',
     displayTapToClick: false,
+    fullscreenTouch: true,
     keyRepeat: true,
     textMode: 'unicode',
     liveTyping: true,

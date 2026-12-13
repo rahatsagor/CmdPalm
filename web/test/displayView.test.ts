@@ -202,6 +202,45 @@ describe('floating display', () => {
     expect(socket.sent.filter(m => m.t === 'displayStop' || m.t === 'displayTap')).toEqual([])
   })
 
+  it('allows fullscreen clicks from a pinned card by default and remembers view only independently', async () => {
+    const { app, settings, media, socket } = await pinDisplay()
+    expect(settings.displayTapToClick).toBe(false)
+    const picture = media.parentElement!
+    Object.defineProperties(media, { videoWidth: { value: 400 }, videoHeight: { value: 200 } })
+    vi.spyOn(picture, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 200))
+    vi.spyOn(picture, 'setPointerCapture').mockImplementation(() => {})
+    media.dispatchEvent(new Event('loadedmetadata'))
+    const pointer = (type: string) => picture.dispatchEvent(new PointerEvent(type, { button: 0, pointerType: 'touch', pointerId: 1, clientX: 100, clientY: 100 }))
+    const tap = () => { pointer('pointerdown'); pointer('pointerup') }
+    const fullscreen = () => app.get('button[aria-label="Fullscreen display"]').trigger('click')
+    const touch = () => app.get('button[aria-label="Fullscreen touch"]')
+    tap() // Ordinary preview is still opt-in.
+    settings.tab = 'trackpad'
+    await nextTick()
+    tap() // A pinned card never clicks the Mac.
+    await fullscreen()
+    expect(touch().attributes('aria-pressed')).toBe('true')
+    tap()
+    pointer('pointerdown')
+    await touch().trigger('click')
+    pointer('pointerup')
+    tap()
+    await button(app, 'Exit').trigger('click')
+    settings.displayTapToClick = true
+    await fullscreen()
+    expect(touch().attributes('aria-pressed')).toBe('false')
+    tap()
+    await touch().trigger('click')
+    tap()
+    connection.state.features.permission = false
+    await nextTick()
+    tap()
+    await nextTick()
+    expect(app.get('[aria-label="Fullscreen Mac display"]').text()).toContain('Accessibility')
+    expect(socket.sent.filter(m => m.t === 'displayTap').map(m => [m.x, m.y])).toEqual([[0.25, 0.5], [0.25, 0.5]])
+    expect(socket.sent.filter(m => m.t === 'displayStart')).toHaveLength(1)
+  })
+
   it('explains why the preview disappeared if the stream ends on another tab', async () => {
     const { app, settings, socket } = await pinDisplay()
     settings.tab = 'keyboard'
@@ -352,8 +391,6 @@ describe('tapping the display', () => {
       observe() {}
       disconnect() {}
     })
-    const { settings } = await import('../src/lib/settings')
-    settings.displayTapToClick = true
     const { view } = await mountViewer()
     await viewing.startViewing()
     viewing.screen.original = kind === 'canvas'
