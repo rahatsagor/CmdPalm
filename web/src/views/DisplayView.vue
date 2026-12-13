@@ -584,7 +584,7 @@ function up(event: PointerEvent) {
         tabindex="-1"
         role="region"
         :aria-label="fullView ? 'Fullscreen Mac display' : floating ? 'Floating Mac display' : 'Mac display preview'"
-        class="display-preview relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-black"
+        class="display-preview relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-black select-none"
         :class="[fullView ? 'fixed! inset-0 z-[100] safe-top safe-bottom pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))]' : 'rounded-2xl', { 'float-frame': floatingCard }]"
         :style="fullView ? undefined : floating ? { flex: '1 1 0%' } : previewStyle"
       >
