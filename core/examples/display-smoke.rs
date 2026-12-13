@@ -239,17 +239,17 @@ impl HostDelegate for Delegate {
                             );
                         }
                     } else {
+                        if let Some(host) = self.host() {
+                            host.set_display_target(session, generation, Some(1));
+                        }
                         self.start_feeder(session, generation, original);
                     }
                 }
             }
             DisplayCommand::Stop { generation } => self.stop_feeder_for(session, generation),
             // Every fixture frame is an IDR, so periodic IDRs satisfy a key
-            // frame request. Display settings and focus have no synthetic effect.
-            DisplayCommand::Configure { .. }
-            | DisplayCommand::KeyFrame { .. }
-            | DisplayCommand::Focus { .. }
-            | DisplayCommand::Tap { .. } => {}
+            // frame request. Display settings have no synthetic effect.
+            DisplayCommand::Configure { .. } | DisplayCommand::KeyFrame { .. } => {}
         }
     }
 }

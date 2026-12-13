@@ -20,11 +20,11 @@ use std::time::{Duration, Instant};
 
 use super::text::{Segment, segments};
 use super::{
-    Command, EventSink, GestureKind, Input, Interrupts, LayoutMap, SessionId, Synth, Tuning, TypeMode, momentum_phase,
-    scroll_phase,
+    Command, DisplayAction, DisplayPoint, EventSink, GestureKind, Input, Interrupts, LayoutMap, SessionId, Synth,
+    Tuning, TypeMode, momentum_phase, scroll_phase,
 };
 use crate::keycodes::{self, COMBO_PRESS_ORDER, KEY_CAPS_LOCK, KEY_DELETE, KEY_RETURN, KEY_TAB, KeyCode};
-use crate::protocol::{MediaKey, MouseButton, PressOp};
+use crate::protocol::{DisplayOp, MediaKey, MouseButton, PressOp};
 
 /// Time for apps to observe a modifier change before the key that uses it.
 pub const MOD_SETTLE: Duration = Duration::from_millis(8);
@@ -218,6 +218,14 @@ struct ScrollGesture {
     last: Instant,
 }
 
+struct DisplayContact {
+    session: SessionId,
+    origin: DisplayPoint,
+    point: DisplayPoint,
+    dragging: bool,
+    last: Instant,
+}
+
 /// A zoom or rotation in progress. Both can run at once, as on a trackpad.
 struct TouchGesture {
     session: SessionId,
@@ -336,6 +344,8 @@ pub(crate) struct Engine<S: EventSink> {
     sessions: HashMap<SessionId, Session>,
     repeat: Option<Repeat>,
     clicks: ClickTracker,
+    display_tap: Option<(SessionId, DisplayPoint, Instant)>,
+    contact: Option<DisplayContact>,
     scroll: Option<ScrollGesture>,
     gestures: Vec<TouchGesture>,
     momentum: Option<Momentum>,
@@ -368,6 +378,8 @@ impl<S: EventSink> Engine<S> {
             sessions: HashMap::new(),
             repeat: None,
             clicks: ClickTracker::default(),
+            display_tap: None,
+            contact: None,
             scroll: None,
             gestures: Vec::new(),
             momentum: None,
@@ -444,7 +456,9 @@ impl<S: EventSink> Engine<S> {
                         && !matches!(input, Input::Text { .. } | Input::Edit { .. })
                         && !self.waiting(*session)
                 }
-                Command::DisplayTap { session, .. } => *session != typing && !self.waiting(*session),
+                Command::Display { session, .. } | Command::EndDisplay(session) => {
+                    *session != typing && !self.waiting(*session)
+                }
                 Command::Alive(_) => true,
                 Command::EndSession(session) => *session != typing && !self.waiting(*session),
                 _ => false,
@@ -461,9 +475,10 @@ impl<S: EventSink> Engine<S> {
     /// Whether `session` has commands waiting, which its later ones must follow.
     fn waiting(&self, session: SessionId) -> bool {
         self.backlog.iter().any(|command| match command {
-            Command::Input { session: s, .. } | Command::DisplayTap { session: s, .. } | Command::EndSession(s) => {
-                *s == session
-            }
+            Command::Input { session: s, .. }
+            | Command::Display { session: s, .. }
+            | Command::EndDisplay(s)
+            | Command::EndSession(s) => *s == session,
             _ => false,
         })
     }
@@ -485,6 +500,9 @@ impl<S: EventSink> Engine<S> {
         if let Some(scroll) = &self.scroll {
             consider(scroll.last + SCROLL_STALE);
         }
+        if let Some(contact) = &self.contact {
+            consider(contact.last + WATCHDOG_TIMEOUT);
+        }
         for gesture in &self.gestures {
             consider(gesture.last + GESTURE_STALE);
         }
@@ -503,26 +521,23 @@ impl<S: EventSink> Engine<S> {
                 self.alive(session, now);
                 self.input(session, input, now);
             }
-            Command::DisplayTap { session, display_id, x, y, stopped, deadline } => {
-                if !self.ended.contains(&session)
-                    && !self.paused
-                    && !self.interrupts.should_stop(session)
-                    && !stopped.load(Ordering::Acquire)
-                    && now < deadline
-                    && self.os_buttons.is_empty()
+            Command::Display { session, point, op, retired, deadline } => {
+                if self.ended.contains(&session)
+                    || self.paused
+                    || self.interrupts.should_stop(session)
+                    || retired.load(Ordering::Acquire)
+                    || now >= deadline
                 {
-                    if self.sink.can_post() {
-                        if let Some((dx, dy)) = self.motion.take() {
-                            self.post_move(dx, dy);
-                        }
-                        self.stop_momentum();
-                        self.clicks = ClickTracker::default();
-                        self.sink.post(Synth::DisplayTap { display_id, x, y, flags: self.flags() });
-                    } else {
-                        self.notice(Notice::NoPermission(session), now);
-                    }
+                    self.end_display(session, true);
+                } else if !self.sink.can_post() {
+                    self.end_display(session, true);
+                    self.notice(Notice::NoPermission(session), now);
+                } else if self.os_buttons.is_empty() {
+                    self.alive(session, now);
+                    self.display_input(session, point, op, now);
                 }
             }
+            Command::EndDisplay(session) => self.end_display(session, true),
             Command::Alive(session) => self.alive(session, now),
             Command::EndSession(session) => {
                 if self.ended.len() >= ENDED_MEMORY {
@@ -573,6 +588,12 @@ impl<S: EventSink> Engine<S> {
         }
         self.tick_repeat(now);
         self.tick_momentum(now);
+        // Heartbeats can continue after a browser loses the final finger lift.
+        if let Some(contact) = &self.contact
+            && now.duration_since(contact.last) >= WATCHDOG_TIMEOUT
+        {
+            self.end_display(contact.session, true);
+        }
         if let Some(scroll) = &self.scroll
             && now.duration_since(scroll.last) >= SCROLL_STALE
         {
@@ -625,6 +646,20 @@ impl<S: EventSink> Engine<S> {
         // while the matching command can wait behind a long queue of deck steps.
         if input != Input::ReleaseAll && (self.paused || self.interrupts.should_stop(session)) {
             return;
+        }
+        if matches!(
+            input,
+            Input::Move { .. }
+                | Input::Click { .. }
+                | Input::Button { op: PressOp::Down | PressOp::Click, .. }
+                | Input::Scroll { .. }
+                | Input::Fling { .. }
+        ) {
+            // A relative pointer must not carry a fullscreen drag to a new destination.
+            if let Some(contact) = &self.contact {
+                self.end_display(contact.session, true);
+            }
+            self.display_tap = None;
         }
         // Clicks, keys and scrolls act where the pointer is meant to be now.
         if !matches!(input, Input::Move { .. })
@@ -940,6 +975,101 @@ impl<S: EventSink> Engine<S> {
         }
     }
 
+    fn post_display(&mut self, point: DisplayPoint, action: DisplayAction) {
+        self.sink.post(Synth::Display { point, action, flags: self.flags() });
+    }
+
+    fn display_input(&mut self, session: SessionId, point: DisplayPoint, op: DisplayOp, now: Instant) {
+        if op == DisplayOp::Cancel {
+            self.end_display(session, true);
+            return;
+        }
+        if matches!(op, DisplayOp::Move | DisplayOp::End) {
+            let Some(contact) =
+                self.contact.as_mut().filter(|c| c.session == session && c.origin.display_id == point.display_id)
+            else {
+                return;
+            };
+            let last = contact.point;
+            contact.point = point;
+            contact.last = now;
+            if point != last {
+                if contact.dragging {
+                    self.post_display(point, DisplayAction::Drag);
+                } else {
+                    let origin = contact.origin;
+                    self.post_display(
+                        origin,
+                        DisplayAction::Scroll {
+                            dx: point.x - last.x,
+                            dy: point.y - last.y,
+                            phase: scroll_phase::CHANGED,
+                        },
+                    );
+                }
+            }
+            if op == DisplayOp::End {
+                self.end_display(session, false);
+            }
+            return;
+        }
+
+        if let Some(contact) = &self.contact {
+            self.end_display(contact.session, true);
+        }
+        if let Some((dx, dy)) = self.motion.take() {
+            self.post_move(dx, dy);
+        }
+        self.stop_momentum();
+        if self.scroll.take().is_some() {
+            self.post_scroll(0.0, 0.0, scroll_phase::CANCELLED, momentum_phase::NONE);
+        }
+        self.clicks = ClickTracker::default();
+        let previous = self.display_tap.take();
+        let action = match op {
+            DisplayOp::Focus => DisplayAction::Focus,
+            DisplayOp::Tap => {
+                // Send the first click immediately. Allow a little fingertip drift
+                // on the second, but never combine taps across displays or viewers.
+                let double = previous.is_some_and(|(owner, last, at)| {
+                    owner == session
+                        && point.display_id == last.display_id
+                        && now.duration_since(at) <= self.tuning.double_click_interval
+                        && (point.x - last.x).hypot(point.y - last.y) <= 0.012
+                });
+                if !double {
+                    self.display_tap = Some((session, point, now));
+                }
+                DisplayAction::Click(MouseButton::Left, if double { 2 } else { 1 })
+            }
+            DisplayOp::RightClick => DisplayAction::Click(MouseButton::Right, 1),
+            DisplayOp::DragStart | DisplayOp::ScrollStart => {
+                let dragging = op == DisplayOp::DragStart;
+                self.contact = Some(DisplayContact { session, origin: point, point, dragging, last: now });
+                if dragging {
+                    DisplayAction::Down
+                } else {
+                    DisplayAction::Scroll { dx: 0.0, dy: 0.0, phase: scroll_phase::BEGAN }
+                }
+            }
+            DisplayOp::Move | DisplayOp::End | DisplayOp::Cancel => unreachable!(),
+        };
+        self.post_display(point, action);
+    }
+
+    fn end_display(&mut self, session: SessionId, cancelled: bool) {
+        if self.display_tap.is_some_and(|(owner, _, _)| owner == session) {
+            self.display_tap = None;
+        }
+        let Some(contact) = self.contact.take_if(|c| c.session == session) else { return };
+        if contact.dragging {
+            self.post_display(contact.point, DisplayAction::Up);
+        } else {
+            let phase = if cancelled { scroll_phase::CANCELLED } else { scroll_phase::ENDED };
+            self.post_display(contact.origin, DisplayAction::Scroll { dx: 0.0, dy: 0.0, phase });
+        }
+    }
+
     fn held_button(&self) -> Option<MouseButton> {
         [MouseButton::Left, MouseButton::Right, MouseButton::Middle, MouseButton::Back, MouseButton::Forward]
             .into_iter()
@@ -1216,6 +1346,7 @@ impl<S: EventSink> Engine<S> {
     }
 
     fn release_session(&mut self, id: SessionId) {
+        self.end_display(id, true);
         if self.repeat.as_ref().is_some_and(|r| r.session == id) {
             self.repeat = None;
         }
@@ -1328,6 +1459,15 @@ mod tests {
         fn input(&mut self, session: SessionId, input: Input) {
             self.cmd(Command::Input { session, input });
         }
+        fn display(&mut self, op: DisplayOp, x: f64, y: f64) {
+            self.cmd(Command::Display {
+                session: A,
+                point: DisplayPoint { display_id: 7, x, y },
+                op,
+                retired: Arc::new(false.into()),
+                deadline: self.now + Duration::from_millis(500),
+            });
+        }
         fn key(&mut self, session: SessionId, code: KeyCode, down: bool) {
             self.input(session, Input::Key { code, down, mods: 0, repeat: false });
         }
@@ -1341,6 +1481,119 @@ mod tests {
         }
         fn take_raw(&mut self) -> Vec<Synth> {
             std::mem::take(&mut self.engine.sink.events)
+        }
+    }
+
+    #[test]
+    fn display_double_taps_respect_mac_timing_location_and_viewer_lifetime() {
+        let mut h = Harness::new();
+        h.cmd(Command::Tuning(Tuning { double_click_interval: Duration::from_millis(300), ..Tuning::default() }));
+        h.display(DisplayOp::Tap, 0.3, 0.5);
+        h.advance(250);
+        h.display(DisplayOp::Tap, 0.305, 0.5);
+        h.display(DisplayOp::Tap, 0.3, 0.5);
+        h.advance(310);
+        h.display(DisplayOp::Tap, 0.3, 0.5);
+        h.display(DisplayOp::Tap, 0.5, 0.5);
+        h.cmd(Command::EndDisplay(A));
+        h.display(DisplayOp::Tap, 0.5, 0.5);
+        h.display(DisplayOp::RightClick, 0.5, 0.5);
+        let clicks: Vec<_> = h
+            .take()
+            .into_iter()
+            .map(|event| match event {
+                Synth::Display { action: DisplayAction::Click(button, count), .. } => (button, count),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        use MouseButton::{Left, Right};
+        assert_eq!(clicks, [(Left, 1), (Left, 2), (Left, 1), (Left, 1), (Left, 1), (Left, 1), (Right, 1)]);
+    }
+
+    #[test]
+    fn display_scroll_uses_the_original_target_and_includes_the_final_delta() {
+        let mut h = Harness::new();
+        let point = DisplayPoint { display_id: 7, x: 0.25, y: 0.5 };
+        let scroll =
+            |dx, dy, phase| Synth::Display { point, flags: 0, action: DisplayAction::Scroll { dx, dy, phase } };
+        h.display(DisplayOp::ScrollStart, 0.25, 0.5);
+        h.display(DisplayOp::Move, 0.5, 0.25);
+        h.display(DisplayOp::End, 0.5, 0.125);
+        h.display(DisplayOp::Move, 0.5, 0.0);
+        assert_eq!(
+            h.take(),
+            [
+                scroll(0.0, 0.0, scroll_phase::BEGAN),
+                scroll(0.25, -0.25, scroll_phase::CHANGED),
+                scroll(0.0, -0.125, scroll_phase::CHANGED),
+                scroll(0.0, 0.0, scroll_phase::ENDED),
+            ]
+        );
+    }
+
+    #[test]
+    fn retired_and_overdue_display_input_can_release_but_not_move_or_click() {
+        let mut h = Harness::new();
+        for retired in [true, false] {
+            let point = DisplayPoint { display_id: 7, x: 0.25, y: 0.5 };
+            h.display(DisplayOp::DragStart, point.x, point.y);
+            let deadline = if retired { h.now + Duration::from_millis(500) } else { h.now };
+            for op in [DisplayOp::Move, DisplayOp::Tap] {
+                h.cmd(Command::Display {
+                    session: A,
+                    point: DisplayPoint { x: 0.75, ..point },
+                    op,
+                    retired: Arc::new(retired.into()),
+                    deadline,
+                });
+            }
+            assert_eq!(
+                h.take(),
+                [
+                    Synth::Display { point, action: DisplayAction::Down, flags: 0 },
+                    Synth::Display { point, action: DisplayAction::Up, flags: 0 },
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn display_drag_cannot_steal_another_button_and_always_releases_once() {
+        let mut h = Harness::new();
+        h.input(B, Input::Button { button: MouseButton::Left, op: PressOp::Down, mods: 0 });
+        h.take();
+        h.display(DisplayOp::DragStart, 0.1, 0.25);
+        h.display(DisplayOp::Tap, 0.1, 0.25);
+        assert!(h.take().is_empty());
+        h.input(B, Input::ReleaseAll);
+        h.take();
+        let start = DisplayPoint { display_id: 7, x: 0.1, y: 0.25 };
+        let end = DisplayPoint { x: 0.3, ..start };
+        for reason in ["up", "cancel", "release", "silence", "pause", "disconnect"] {
+            h.display(DisplayOp::DragStart, start.x, start.y);
+            h.input(B, Input::ReleaseAll);
+            h.display(DisplayOp::Move, end.x, end.y);
+            match reason {
+                "up" => h.display(DisplayOp::End, end.x, end.y),
+                "cancel" => h.cmd(Command::EndDisplay(A)),
+                "release" => h.input(A, Input::ReleaseAll),
+                "silence" => h.advance(6500),
+                "pause" => {
+                    h.cmd(Command::SetPaused(true));
+                    h.cmd(Command::SetPaused(false));
+                }
+                _ => h.cmd(Command::EndSession(A)),
+            }
+            h.display(DisplayOp::End, end.x, end.y);
+            assert_eq!(
+                h.take(),
+                [
+                    Synth::Display { point: start, action: DisplayAction::Down, flags: 0 },
+                    Synth::Display { point: end, action: DisplayAction::Drag, flags: 0 },
+                    Synth::Display { point: end, action: DisplayAction::Up, flags: 0 },
+                ],
+                "{reason}"
+            );
         }
     }
 

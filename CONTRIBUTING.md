@@ -200,6 +200,12 @@ With the phone upright, turn the fullscreen picture both ways. Check that the
 whole image fits, taps still hit the right pixels, black bars ignore taps,
 and pinch and pan follow your fingers. Fit keeps the angle; tapping the angle
 or exiting fullscreen restores the upright picture without a new connection.
+With Touch on, try a double-tap, swipe, hold and lift, then hold and drag.
+Lift outside the picture, begin a pinch during a swipe, change rotation in
+a drag and interrupt the connection. Check for one release and no surprise
+click. On the synthetic host, `RUST_LOG=warn,cmdpalm::synth=info` shows the
+resulting display events without posting them to the desktop. With a real
+Mac, check a Finder item and a scrollable pane on an offset display.
 
 Pin a live stream and switch to Trackpad. Tap the grip to change corners,
 drag the grip and picture, and check that neither drag opens Display. The

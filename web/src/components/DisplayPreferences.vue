@@ -40,9 +40,11 @@ const qualities = [
     <Toggle
       v-model="settings.fullscreenTouch"
       label="Fullscreen touch"
-      :hint="state.features.permission
-        ? 'Tap the fullscreen picture to click on the Mac. Use the Touch button to switch this off while watching.'
-        : 'To click on the Mac, allow CmdPalm in System Settings → Privacy & Security → Accessibility.'"
+      :hint="!state.features.permission
+        ? 'To click on the Mac, allow CmdPalm in System Settings → Privacy & Security → Accessibility.'
+        : state.features.displayTouch
+          ? 'Tap to click, double-tap to open, swipe to scroll. Hold and lift to right-click, or hold and move to drag. Use two fingers to pan and zoom the picture.'
+          : 'Tap the fullscreen picture to click on the Mac. Use the Touch button to switch this off while watching.'"
     />
     <Toggle
       v-model="settings.displayTapToClick"

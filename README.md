@@ -103,10 +103,17 @@ fullscreen button for a closer look. **Exit** takes you back to your other tab.
 In fullscreen, use the left or right rotation button to fit a wide Mac screen
 along the length of an upright phone, even with orientation lock on. Tap the
 angle to return upright. **Fit** resets zoom without undoing the turn.
-Tap the fullscreen picture to click on the Mac. Use the **Touch** button
-to switch to view only. CmdPalm remembers that choice separately from
-**Tap display to click**, which enables clicks on the smaller Display preview.
-Clicks require Accessibility permission on the Mac.
+
+With **Touch on** in fullscreen, tap to click, double-tap to open an item
+or swipe to scroll under your finger. Hold for about half a second, then
+lift to right-click or move to drag. Use two fingers to
+pan and zoom the picture on your phone. With a mouse or pen, drag directly.
+These are Mac pointer and scroll events, not a native touchscreen. They
+require Accessibility permission on the Mac.
+
+Tap **Touch** to switch to view only and pan a zoomed picture with one
+finger. CmdPalm remembers that choice separately from **Tap display to
+click**, which enables clicks on the smaller Display preview.
 Going fullscreen cancels dictation, so tap Stop first to keep the final words.
 Closing the preview stops sharing. Backgrounding the phone app or pausing, locking or sleeping
 the Mac ends viewing. Audio continues to play on the Mac.

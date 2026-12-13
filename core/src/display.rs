@@ -19,7 +19,8 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use crate::api::{DisplayApprovalRequest, DisplayCommand, DisplayProfile, HostEvent};
 use crate::host::{Outgoing, Shared};
-use crate::protocol::{DisplayInfo, DisplayQuality, ServerMessage};
+use crate::input::{Command, DisplayPoint};
+use crate::protocol::{DisplayInfo, DisplayOp, DisplayQuality, ServerMessage};
 
 const LEASE: Duration = Duration::from_secs(4);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
@@ -92,6 +93,29 @@ struct Active {
     cancel: watch::Sender<bool>,
     stopped: Arc<AtomicBool>,
     needs_keyframe: Arc<AtomicBool>,
+    target: Option<InputTarget>,
+}
+
+struct InputTarget {
+    display_id: u32,
+    retired: Arc<AtomicBool>,
+}
+
+impl Active {
+    fn replace_target(&mut self, shared: &Shared, display_id: Option<u32>) {
+        if let Some(target) = self.target.take() {
+            target.retired.store(true, Ordering::Release);
+            shared.engine(Command::EndDisplay(self.session));
+        }
+        self.target =
+            display_id.map(|display_id| InputTarget { display_id, retired: Arc::new(AtomicBool::new(false)) });
+    }
+
+    fn interrupt_input(&mut self, shared: &Shared) {
+        // Discard queued points as well as releasing any press already posted.
+        // The same capture can accept a new gesture after this interruption.
+        self.replace_target(shared, self.target.as_ref().map(|t| t.display_id));
+    }
 }
 
 struct Sources {
@@ -428,59 +452,40 @@ impl DisplayHub {
         }
     }
 
-    pub(crate) fn focus(&self, shared: &Shared, session: u64, request: u32) {
-        if access(shared, session).is_err() || !(shared.permission)() {
-            return;
-        }
-        let generation = self
-            .active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-            .filter(|a| a.session == session && a.request == request)
-            .map(|a| a.generation);
-        if let Some(generation) = generation {
-            shared.delegate.display_command(session, DisplayCommand::Focus { generation });
+    pub(crate) fn set_target(&self, shared: &Shared, session: u64, generation: u64, display_id: Option<u32>) {
+        let mut guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(active) = guard.as_mut().filter(|a| a.session == session && a.generation == generation) {
+            active.replace_target(shared, display_id);
         }
     }
 
-    pub(crate) fn tap(&self, shared: &Shared, session: u64, request: u32, x: f64, y: f64) {
-        if !self.can_tap(shared, session, x, y) {
-            return;
-        }
-        let generation = self
-            .active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-            .filter(|a| a.session == session && a.request == request && a.alive.elapsed() < LEASE)
-            .map(|a| a.generation);
-        if let Some(generation) = generation {
-            shared.delegate.display_command(session, DisplayCommand::Tap { generation, x, y });
+    pub(crate) fn interrupt_input(&self, shared: &Shared) {
+        if let Some(active) = self.active.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            active.interrupt_input(shared);
         }
     }
 
-    fn can_tap(&self, shared: &Shared, session: u64, x: f64, y: f64) -> bool {
-        (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y) && access(shared, session).is_ok() && (shared.permission)()
-    }
-
-    pub(crate) fn post_tap(&self, shared: &Shared, session: u64, generation: u64, display_id: u32, x: f64, y: f64) {
-        if !self.can_tap(shared, session, x, y) {
+    // Keep the socket's exact order. A Swift Task per point could run a lift
+    // before its press, or resolve a queued click against a replaced capture.
+    pub(crate) fn input(&self, shared: &Shared, session: u64, request: u32, op: DisplayOp, x: f64, y: f64) {
+        if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) || access(shared, session).is_err() {
             return;
         }
-        let guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(active) =
-            guard.as_ref().filter(|a| a.session == session && a.generation == generation && a.alive.elapsed() < LEASE)
-        {
-            shared.engine(crate::input::Command::DisplayTap {
-                session,
-                display_id,
-                x,
-                y,
-                stopped: active.stopped.clone(),
-                deadline: (active.alive + LEASE).min(Instant::now() + Duration::from_millis(500)),
-            });
+        let cancel = op == DisplayOp::Cancel || !(shared.permission)();
+        let mut guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(active) = guard.as_mut().filter(|a| a.session == session && a.request == request) else { return };
+        if cancel || active.alive.elapsed() >= LEASE {
+            active.interrupt_input(shared);
+            return;
         }
+        let Some(target) = &active.target else { return };
+        shared.engine(Command::Display {
+            session,
+            point: DisplayPoint { display_id: target.display_id, x, y },
+            op,
+            retired: target.retired.clone(),
+            deadline: (active.alive + LEASE).min(Instant::now() + Duration::from_millis(500)),
+        });
     }
 
     pub(crate) fn cancel(&self, shared: &Shared, session: Option<u64>, request: Option<u32>, message: &str) {
@@ -502,7 +507,12 @@ impl DisplayHub {
                     && request.is_none_or(|r| r == a.request)
                     && generation.is_none_or(|g| g == a.generation)
             }) {
-                guard.take().inspect(|active| active.stopped.store(true, Ordering::SeqCst))
+                let mut active = guard.take();
+                if let Some(viewer) = &mut active {
+                    viewer.stopped.store(true, Ordering::SeqCst);
+                    viewer.replace_target(shared, None);
+                }
+                active
             } else {
                 None
             }
@@ -632,6 +642,7 @@ pub(crate) fn start(
         cancel,
         stopped: stopped.clone(),
         needs_keyframe: needs_keyframe.clone(),
+        target: None,
     });
     drop(guard);
     shared.send_to(session, state(request, "connecting", None));

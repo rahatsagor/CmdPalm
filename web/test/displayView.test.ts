@@ -495,6 +495,125 @@ describe('tapping the display', () => {
   })
 })
 
+describe('direct fullscreen touch', () => {
+  async function touchViewer() {
+    vi.stubGlobal('RTCPeerConnection', PreviewPeer)
+    connection.state.features.displayTouch = true
+    const { view } = await mountViewer()
+    await viewing.startViewing()
+    viewing.screen.status = 'live'
+    await nextTick()
+    const press = (name: string) => view.get(`[aria-label="${name}"]`).trigger('click')
+    await press('Fullscreen display')
+    const video = view.get('video')
+    const picture = video.element.parentElement!
+    Object.defineProperties(video.element, { videoWidth: { configurable: true, value: 400 }, videoHeight: { value: 200 } })
+    Object.defineProperties(picture, { clientWidth: { value: 240 }, clientHeight: { value: 400 } })
+    vi.spyOn(picture, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 400))
+    vi.spyOn(picture, 'setPointerCapture').mockImplementation(() => {})
+    await video.trigger('loadedmetadata')
+    await press('Rotate display right')
+    const pointer = (type: string, x = 120, y = 100, id = 1, pointerType = 'touch', button = 0) => {
+      picture.dispatchEvent(new PointerEvent(type, { button, pointerType, clientX: x, clientY: y, pointerId: id }))
+    }
+    const events = () => lastSocket().sent.filter(m => m.t === 'displayTouch' || m.t === 'displayTap')
+    return { view, press, video, pointer, events }
+  }
+
+  it('scrolls under the initial finger, batches moves, and sends the rotated lift even when congested', async () => {
+    const { pointer, events } = await touchViewer()
+    pointer('pointerdown')
+    pointer('pointermove', 125, 104)
+    expect(events()).toEqual([])
+    pointer('pointermove', 130, 100)
+    pointer('pointermove', 170, 100)
+    vi.advanceTimersByTime(20)
+    lastSocket().bufferedAmount = 100_000
+    pointer('pointermove', 190, 100)
+    vi.advanceTimersByTime(20)
+    pointer('pointerup', 195, 100)
+    pointer('lostpointercapture')
+    expect(events().map(m => [m.op, m.x, m.y])).toEqual([
+      ['scrollStart', 0.25, 0.5], ['move', 0.25, 0.25], ['end', 0.25, 0.125],
+    ])
+  })
+
+  it('distinguishes hold and lift from hold and drag, and supports mouse buttons', async () => {
+    const { pointer, events } = await touchViewer()
+    pointer('pointerdown')
+    vi.advanceTimersByTime(500)
+    expect(events()).toEqual([])
+    pointer('pointerup')
+    pointer('pointerdown')
+    vi.advanceTimersByTime(500)
+    pointer('pointermove', 170, 100)
+    pointer('pointerup', 230, 200)
+    pointer('pointerdown', 120, 100, 2, 'mouse', 2)
+    pointer('pointerup', 120, 100, 2, 'mouse', 2)
+    pointer('pointerdown', 120, 100, 2, 'mouse')
+    pointer('pointermove', 120, 150, 2, 'mouse')
+    pointer('pointerup', 120, 200, 2, 'mouse')
+    vi.advanceTimersByTime(100)
+    expect(events().map(m => [m.op, m.x, m.y])).toEqual([
+      ['rightClick', 0.25, 0.5], ['dragStart', 0.25, 0.5], ['end', 0.5, 0],
+      ['rightClick', 0.25, 0.5], ['dragStart', 0.25, 0.5], ['end', 0.5, 0.5],
+    ])
+  })
+
+  it('keeps two-finger zoom and pan local and cancels a swipe taken over by a pinch', async () => {
+    const { video, pointer, events } = await touchViewer()
+    pointer('pointerdown')
+    pointer('pointerdown', 120, 200, 2)
+    pointer('pointermove', 120, 300, 2)
+    await nextTick()
+    expect(video.element.style.transform).toContain('scale(2)')
+    pointer('pointerup', 120, 300, 2)
+    pointer('pointerup')
+    expect(events()).toEqual([])
+    pointer('pointerdown')
+    pointer('pointermove', 100, 100)
+    pointer('pointerdown', 120, 200, 2)
+    pointer('pointerup', 120, 200, 2)
+    pointer('pointerup')
+    vi.advanceTimersByTime(500)
+    expect(events().map(m => m.op)).toEqual(['scrollStart', 'cancel'])
+  })
+
+  it('never clicks through a gesture hint or completes a tap with another finger on the toolbar', async () => {
+    const { view, press, pointer, events } = await touchViewer()
+    await press('Fullscreen touch')
+    await press('Fullscreen touch')
+    await view.get('[role="status"]').trigger('pointerdown', { pointerId: 1, clientX: 100, clientY: 35, button: 0 })
+    pointer('pointerup', 100, 35)
+    pointer('pointerdown')
+    await view.get('[aria-label="Rotate display left"]').trigger('pointerdown', { pointerId: 2, button: 0 })
+    pointer('pointerup')
+    expect(events()).toEqual([])
+  })
+
+  it.each(['pointercancel', 'lostpointercapture', 'blur', 'rotate', 'resize', 'interrupted', 'permission', 'capability', 'touch off', 'exit'])('releases an active drag on %s and ignores late moves', async (reason) => {
+    const { pointer, events, press, video, view } = await touchViewer()
+    pointer('pointerdown')
+    vi.advanceTimersByTime(500)
+    pointer('pointermove', 170, 100)
+    if (reason === 'blur') window.dispatchEvent(new Event('blur'))
+    else if (reason === 'rotate') await press('Rotate display left')
+    else if (reason === 'resize') {
+      Object.defineProperty(video.element, 'videoWidth', { value: 800 })
+      await video.trigger('resize')
+    } else if (reason === 'interrupted') viewing.screen.message = 'Video connection interrupted'
+    else if (reason === 'permission') connection.state.features.permission = false
+    else if (reason === 'capability') connection.state.features.displayTouch = false
+    else if (reason === 'touch off') await press('Fullscreen touch')
+    else if (reason === 'exit') await button(view, 'Exit').trigger('click')
+    else pointer(reason)
+    pointer('pointermove', 140, 100)
+    pointer('pointerup', 140, 100)
+    vi.advanceTimersByTime(500)
+    expect(events().map(m => m.op)).toEqual(['dragStart', 'cancel'])
+  })
+})
+
 describe('fullscreen display accessibility', () => {
   it('isolates the viewport fallback and restores focus and existing inert state on exit', async () => {
     const { view } = await mountViewer()

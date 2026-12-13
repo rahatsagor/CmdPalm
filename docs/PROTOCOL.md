@@ -112,6 +112,7 @@ unsupported. None of them grants the device access to the screen.
 | `displayRequests` | Devices may request native approval to view a display. |
 | `displayOriginal` | Lossless HD text is supported. |
 | `displayTap` | A viewer can send clicks on the live picture. Requires Accessibility. |
+| `displayTouch` | A viewer can also right-click, scroll and drag on the live picture. |
 | `windowMoves` | Apps can list destinations and move windows. Moving requires Accessibility, not screen mirroring. |
 | `activeApp` | Deck can subscribe to the front app's bundle ID. |
 | `findPointer` | The `findPointer` system action briefly highlights the existing pointer on the Mac. No movement, click, screen access or pointer coordinates are involved in the request or reply. |
@@ -353,7 +354,8 @@ and disconnect invalidate them. A request never starts capture automatically.
 | `displayAlive` | `id` | Renew the active viewing lease every second while visible. The Mac ends it after four seconds without a renewal. |
 | `displayStop` | `id` | Stop only the matching viewer owned by this session. |
 | `displayFocus` | `id` | Move the pointer to the active display. Also requires Accessibility. Selecting a display does not move the pointer. |
-| `displayTap` | `id`, `x`, `y` | When `features.displayTap` is present and true, post a single left click at normalized coordinates in `[0, 1)` on that session’s active display. Requires Accessibility and a current viewing lease. |
+| `displayTap` | `id`, `x`, `y` | With `features.displayTap`, post a left click. Nearby taps within the Mac's double-click interval count as a double-click. |
+| `displayTouch` | `id`, `op`, `x`, `y` | With `features.displayTouch`, send `rightClick`, `scrollStart`, `dragStart`, `move`, `end` or `cancel`. |
 
 | Mac message | Fields | Meaning |
 | --- | --- | --- |
@@ -361,6 +363,16 @@ and disconnect invalidate them. A request never starts capture automatically.
 | `displayAccess` | `allowed` | The Mac changed this device's viewing grant. Refresh the list; do not automatically start a viewer. |
 | `displayRequest` | `id`, `state`, optional `message` | `pending`, `allowed`, `denied`, `expired`, `cancelled`, or `error`. IDs match the phone's access request. Approval enables listing, not automatic viewing. |
 | `displayState` | `id`, `state`, optional `sdp`, optional `message` | `connecting`, `answer` with SDP, `streaming`, `stopped`, or `error`. `streaming` means native capture was requested; the phone must wait for actual video playback before showing it as live. |
+
+Display input requires Accessibility and the current viewing lease. `id` is
+the viewer's `displayStart` request, never a native display ID. Both axes are
+absolute fractions in `[0, 1)` from the top left of the Mac picture before
+phone zoom, pan and rotation. A scroll stays anchored at its start. `move`
+may skip intermediate positions; `end` includes the final position. `cancel`
+releases without moving. `move` and `end` without a matching start are ignored.
+The host cancels held input on capture replacement, stop, release, permission
+loss or six seconds without a contact update, even if heartbeats continue.
+This is pointer and scroll input, not a virtual touch digitizer.
 
 The phone gathers local ICE candidates and sends its completed offer, then
 applies the answer. There are no external STUN/TURN servers or cloud relays.

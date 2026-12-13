@@ -23,8 +23,8 @@ use crate::input::{Command, GestureKind, Input, SessionId, TypeMode};
 use crate::keycodes::{MAX_KEYCODE, mods};
 use crate::prefs::SavedSettings;
 use crate::protocol::{
-    Action, AuthRequest, ClientMessage, DenyReason, DeviceInfo, HostInfo, NoticeLevel, PROTOCOL_VERSION, ServerMessage,
-    SettingsSource, TextMode, VoiceState, binary,
+    Action, AuthRequest, ClientMessage, DenyReason, DeviceInfo, DisplayOp, HostInfo, NoticeLevel, PROTOCOL_VERSION,
+    ServerMessage, SettingsSource, TextMode, VoiceState, binary,
 };
 use crate::server::{deck_ticket, save_deck_version};
 
@@ -707,11 +707,15 @@ impl Connection {
                 None
             }
             ClientMessage::DisplayFocus { id } => {
-                self.shared.displays.focus(&self.shared, self.id, id);
+                self.shared.displays.input(&self.shared, self.id, id, DisplayOp::Focus, 0.5, 0.5);
                 None
             }
             ClientMessage::DisplayTap { id, x, y } => {
-                self.shared.displays.tap(&self.shared, self.id, id, x, y);
+                self.shared.displays.input(&self.shared, self.id, id, DisplayOp::Tap, x, y);
+                None
+            }
+            ClientMessage::DisplayTouch { id, op, x, y } => {
+                self.shared.displays.input(&self.shared, self.id, id, op, x, y);
                 None
             }
             ClientMessage::Hello { .. } => None,
@@ -1083,6 +1087,7 @@ fn paused_reply(message: &ClientMessage) -> Option<Option<ServerMessage>> {
         ClientMessage::Key { .. }
         | ClientMessage::Tap { .. }
         | ClientMessage::DisplayTap { .. }
+        | ClientMessage::DisplayTouch { .. }
         | ClientMessage::Button { .. }
         | ClientMessage::Media { .. }
         | ClientMessage::Edit { .. }

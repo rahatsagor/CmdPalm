@@ -389,6 +389,28 @@ pub enum ClientMessage {
         x: f64,
         y: f64,
     },
+    DisplayTouch {
+        id: u32,
+        op: DisplayOp,
+        x: f64,
+        y: f64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DisplayOp {
+    // The original displayFocus and displayTap messages use the same input path.
+    #[serde(skip)]
+    Focus,
+    #[serde(skip)]
+    Tap,
+    RightClick,
+    ScrollStart,
+    DragStart,
+    Move,
+    End,
+    Cancel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +463,7 @@ pub struct Features {
     pub display_requests: bool,
     pub display_original: bool,
     pub display_tap: bool,
+    pub display_touch: bool,
     pub window_moves: bool,
     pub active_app: bool,
     pub find_pointer: bool,

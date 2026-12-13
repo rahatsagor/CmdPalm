@@ -420,6 +420,9 @@ export function send(message: ClientMessage): boolean {
   // Input sent mid-handshake can reach the Mac after the welcome, which makes
   // this side forget held keys, so their key ups would never follow.
   if (state.status !== 'connected' && message.t !== 'hello' && message.t !== 'ping') return false
+  // Display moves are absolute. Skip intermediate positions on a slow link;
+  // the lift includes the final position and must always get through.
+  if (message.t === 'displayTouch' && message.op === 'move' && ws.bufferedAmount > 1024) return false
   // A click must land where the pointer is now, not before the last frame.
   if (message.t !== 'ping' && message.t !== 'hello') pointer.flush()
   ws.send(JSON.stringify(message))

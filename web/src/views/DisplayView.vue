@@ -8,10 +8,10 @@ import Sheet from '@/components/Sheet.vue'
 import TrackpadSurface from '@/components/TrackpadSurface.vue'
 import { notify, state as connection } from '@/lib/connection'
 import { viewerFullscreen as fullView } from '@/lib/display'
-import { haptic } from '@/lib/haptics'
+import { createDisplayContact, TAP_SLOP } from '@/lib/displayTouch'
 import { releaseAll } from '@/lib/input'
 import { activeTrackpad } from '@/lib/layout'
-import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing, tapDisplay } from '@/lib/screen'
+import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, playViewing, refreshDisplays, requestScreenAccess, screen, selectedDisplay, startViewing, stopViewing } from '@/lib/screen'
 import { settings } from '@/lib/settings'
 import KeyboardView from './KeyboardView.vue'
 
@@ -33,9 +33,7 @@ const rotation = ref(0)
 const sideways = computed(() => rotation.value % 180 !== 0)
 let observer: ResizeObserver | undefined
 const pointers = new Map<number, { x: number; y: number }>()
-let tap: { id: number; x: number; y: number; time: number } | undefined
-const TAP_SLOP = 8
-const TAP_DURATION_MS = 450
+const contact = createDisplayContact(pointOnDisplay, markTouch)
 let gesture: { distance: number; zoom: number; x: number; y: number } | undefined
 let fullscreenOpener: HTMLElement | null = null
 let fullscreenObserver: MutationObserver | undefined
@@ -108,6 +106,7 @@ const touchUnavailable = computed(() => {
 })
 const directTap = computed(() => live.value && !floatingCard.value && !options.value && !screen.message && !touchUnavailable.value
   && (fullView.value ? settings.fullscreenTouch : settings.displayTapToClick))
+const gestures = computed(() => directTap.value && fullView.value && !!connection.features.displayTouch)
 const touchHint = ref('')
 const touchMark = ref<Point>()
 let hintTimer: ReturnType<typeof setTimeout> | undefined
@@ -122,7 +121,9 @@ function showHint(text: string) {
 function toggleTouch() {
   if (touchUnavailable.value) { showHint(touchUnavailable.value); return }
   settings.fullscreenTouch = !settings.fullscreenTouch
-  showHint(settings.fullscreenTouch ? 'Tap the picture to click on the Mac.' : 'View only. Pinch to zoom and drag to pan.')
+  if (!settings.fullscreenTouch) showHint('View only. Pinch to zoom and drag to pan.')
+  else if (gestures.value) showHint('Swipe to scroll. Hold to right-click or drag. Use two fingers to pan and zoom.')
+  else showHint('Tap the picture to click on the Mac.')
 }
 
 function markTouch(x: number, y: number) {
@@ -234,6 +235,7 @@ function enterFullscreen() {
 }
 function leaveFullscreen(restoreFocus = true) {
   const wasFull = fullView.value
+  resetGesture()
   clearFeedback()
   fullView.value = false
   if (rotation.value) rotateDisplay(0)
@@ -262,7 +264,7 @@ onMounted(() => {
   observer = new ResizeObserver(entries => {
     for (const entry of entries) {
       const target = entry.target === preview.value ? previewSize : size
-      if (target === previewSize) tap = undefined
+      if (target === previewSize) resetGesture()
       target.width = entry.contentRect.width
       target.height = entry.contentRect.height
     }
@@ -284,13 +286,13 @@ onBeforeUnmount(() => {
   removeEventListener('blur', resetGesture)
 })
 
-function resetGesture() { pointers.clear(); gesture = undefined; tap = undefined }
+function resetGesture() { pointers.clear(); gesture = undefined; contact.cancel() }
 function resetZoom() { zoom.value = 1; pan.x = 0; pan.y = 0; resetGesture() }
 function rotateDisplay(degrees: number) {
   rotation.value = (degrees + 360) % 360
   resetZoom()
 }
-watch(directTap, () => { resetGesture(); clearFeedback() }, { flush: 'sync' })
+watch([directTap, gestures], () => { resetGesture(); clearFeedback() }, { flush: 'sync' })
 watch(() => [settings.displayId, settings.displayQuality], () => { stopViewing(); resetZoom() }, { flush: 'sync' })
 watch(() => screen.status, (status) => {
   if (status !== 'live') resetZoom()
@@ -409,7 +411,7 @@ function clampPan() {
   const element = preview.value
   const width = screen.original ? picture.value?.width : video.value?.videoWidth
   const height = screen.original ? picture.value?.height : video.value?.videoHeight
-  if (media.width !== width || media.height !== height) tap = undefined
+  if (media.width !== width || media.height !== height) resetGesture()
   media.width = width || 0
   media.height = height || 0
   if (floatingCard.value) return
@@ -422,11 +424,11 @@ function clampPan() {
   pan.y = Math.min(y, Math.max(-y, pan.y))
 }
 
-function changeZoom(value: number) { zoom.value = Math.max(1, Math.min(maxZoom.value, value)); clampPan() }
+function changeZoom(value: number) { resetGesture(); zoom.value = Math.max(1, Math.min(maxZoom.value, value)); clampPan() }
 
 /** Pan stays in phone coordinates. Undo the turn around the picture's center
  * before normalizing a tap against the Mac's unrotated pixels. */
-function pointOnDisplay(clientX: number, clientY: number) {
+function pointOnDisplay(clientX: number, clientY: number, clamp = false) {
   const bounds = preview.value?.getBoundingClientRect()
   if (!bounds || !media.width || !media.height) return
   const scale = fitScale(bounds.width, bounds.height) * zoom.value
@@ -441,6 +443,8 @@ function pointOnDisplay(clientX: number, clientY: number) {
   const x = 0.5 + dx / media.width
   const y = 0.5 + dy / media.height
   if (x >= 0 && x < 1 && y >= 0 && y < 1) return { x, y }
+  // Only an already active gesture may reach the edge from outside.
+  if (clamp) return { x: Math.max(0, Math.min(1 - Number.EPSILON, x)), y: Math.max(0, Math.min(1 - Number.EPSILON, y)) }
 }
 
 function beginGesture() {
@@ -451,14 +455,14 @@ function beginGesture() {
   else gesture = undefined
 }
 function down(event: PointerEvent) {
-  if (floatingCard.value || !live.value || event.button !== 0 || (event.target as HTMLElement).closest('button')) return
-  const onPicture = pointers.size === 0 && pointOnDisplay(event.clientX, event.clientY)
-  if (onPicture && fullView.value && !directTap.value && !screen.message) {
+  if (floatingCard.value || !live.value || (event.target as HTMLElement).closest('button')) return
+  if (event.button !== 0 && !(event.button === 2 && gestures.value)) return
+  const point = pointers.size === 0 && pointOnDisplay(event.clientX, event.clientY)
+  if (pointers.size) contact.cancel()
+  else if (point && directTap.value) contact.begin(event, point, gestures.value)
+  else if (point && fullView.value && !screen.message) {
     showHint(touchUnavailable.value || 'Turn on Touch below to control the Mac.')
   }
-  tap = onPicture && directTap.value
-    ? { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp }
-    : undefined
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   beginGesture()
@@ -467,10 +471,7 @@ function move(event: PointerEvent) {
   const previous = pointers.get(event.pointerId)
   if (!previous) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
-  if (tap?.id === event.pointerId) {
-    if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= TAP_SLOP) return
-    tap = undefined
-  }
+  if (contact.move(event)) return
   const [a, b] = [...pointers.values()]
   if (gesture && a && b) {
     const x = (a.x + b.x) / 2
@@ -492,20 +493,8 @@ function move(event: PointerEvent) {
   clampPan()
 }
 function up(event: PointerEvent) {
-  if (tap?.id === event.pointerId) {
-    const pressed = tap
-    tap = undefined
-    if (event.type === 'pointerup' && directTap.value
-      && event.timeStamp - pressed.time <= TAP_DURATION_MS
-      && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= TAP_SLOP) {
-      const point = pointOnDisplay(event.clientX, event.clientY)
-      if (point && tapDisplay(point.x, point.y)) {
-        markTouch(event.clientX, event.clientY)
-        haptic('select')
-      }
-    }
-  }
-  pointers.delete(event.pointerId)
+  if (!pointers.delete(event.pointerId)) return
+  contact.finish(event)
   beginGesture()
 }
 </script>
@@ -589,7 +578,7 @@ function up(event: PointerEvent) {
         :class="[fullView ? 'fixed! inset-0 z-[100] safe-top safe-bottom pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))]' : 'rounded-2xl', { 'float-frame': floatingCard }]"
         :style="fullView ? undefined : floating ? { flex: '1 1 0%' } : previewStyle"
       >
-        <div v-if="fullView" class="flex h-13 shrink-0 items-center justify-between gap-1 text-white">
+        <div v-if="fullView" class="flex h-13 shrink-0 items-center justify-between gap-1 text-white" @pointerdown="resetGesture">
           <span class="fullscreen-name min-w-0 flex-1 truncate px-2 text-[13px]">{{ display?.name }}{{ screen.original ? ' · HD text · lossless' : '' }}</span>
           <div class="flex shrink-0 items-center rounded-xl bg-white/10" role="group" aria-label="Display rotation">
             <button type="button" class="grid size-11 place-items-center rounded-xl active:bg-white/15" aria-label="Rotate display left" title="Rotate left" @click="rotateDisplay(rotation - 90)"><RotateCcwSquare :size="19" /></button>
@@ -611,7 +600,7 @@ function up(event: PointerEvent) {
           @pointermove="move"
           @pointerup="up"
           @pointercancel="up"
-          @lostpointercapture="up"
+          @lostpointercapture.self="up"
           @click.self.prevent
           @contextmenu.prevent
         >
@@ -654,7 +643,12 @@ function up(event: PointerEvent) {
           class="pointer-events-none absolute size-8 -translate-1/2 rounded-full border-2 border-white bg-accent/40 ring-2 ring-black/60"
           :style="{ left: `${touchMark.x}px`, top: `${touchMark.y}px` }"
         />
-        <p v-if="live && !floatingCard && (screen.message || touchHint)" class="pointer-events-none absolute top-2 right-2 left-2 mx-auto max-w-sm rounded-lg bg-black/80 px-3 py-2 text-center text-[13px] text-white" role="status">{{ screen.message || touchHint }}</p>
+        <p
+          v-if="live && !floatingCard && (screen.message || touchHint)"
+          class="absolute top-2 right-2 left-2 mx-auto max-w-sm rounded-lg bg-black/80 px-3 py-2 text-center text-[13px] text-white"
+          role="status"
+          @pointerdown.stop="resetGesture(); clearFeedback()"
+        >{{ screen.message || touchHint }}</p>
         <div v-if="floating" v-show="!fullView" class="absolute inset-0 text-white">
           <div v-if="!live || screen.message" class="absolute inset-0 grid place-items-center bg-black/60 px-11 text-center text-[12px]" role="status">
             {{ screen.needsPlay ? 'Tap to open' : live ? 'Interrupted' : 'Connecting…' }}
@@ -692,7 +686,7 @@ function up(event: PointerEvent) {
           </button>
         </div>
         </div>
-        <div v-if="live && !compactPreview && !floatingCard" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1" :class="{ 'fullscreen-tools': fullView }">
+        <div v-if="live && !compactPreview && !floatingCard" class="flex shrink-0 items-center justify-between gap-1 px-2 py-1" :class="{ 'fullscreen-tools': fullView }" @pointerdown="resetGesture">
           <button
             v-if="fullView"
             type="button"

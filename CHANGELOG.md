@@ -40,6 +40,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The pinned picture fits over the trackpad instead of covering the typing panel or Send. Its buttons line up in one row when space is tight.
 - Opening the fullscreen display turns off the microphone, cancels pending pastes and stops held controls on the tab it covers.
 - Tap to click now works by default in fullscreen. Use **Touch** to switch to view only. The smaller preview still needs **Tap display to click** in Display options.
+- Double-tap an item to open it. In fullscreen, swipe to scroll, hold and lift to right-click, or hold and move to drag. Pinch and pan with two fingers to adjust only the picture.
 - Buffered frames no longer turn clicks back on while the video connection is interrupted.
 - Touch and hold an open app in Apps to move its front window to another display. Refresh the list right there after connecting a monitor, or see what to do if the window can’t move.
 - Link Deck pages to Mac apps and turn on **Follow active app** to show the right shortcuts automatically. Pin a page to keep it in view, or add a starter page for Keynote or VS Code.

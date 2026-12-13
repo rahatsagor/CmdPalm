@@ -202,7 +202,9 @@ export type ClientMessage =
   | { t: 'displayAlive'; id: number }
   | { t: 'displayFocus'; id: number }
   | { t: 'displayTap'; id: number; x: number; y: number }
+  | { t: 'displayTouch'; id: number; op: DisplayTouchOp; x: number; y: number }
 
+export type DisplayTouchOp = 'rightClick' | 'scrollStart' | 'dragStart' | 'move' | 'end' | 'cancel'
 export type DisplayQuality = 'auto' | 'battery' | 'sharp' | 'original'
 
 export interface DisplayInfo {
@@ -223,6 +225,7 @@ export interface Features {
   displayRequests?: boolean
   displayOriginal?: boolean
   displayTap?: boolean
+  displayTouch?: boolean
   windowMoves?: boolean
   activeApp?: boolean
   findPointer?: boolean

@@ -14,9 +14,9 @@ use crate::api::{
     DeckSummary, DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand, WindowDisplayList,
 };
 use crate::host::{CoreHost, Shared};
-use crate::input::{EventSink, InputEngine, SharedRecorder, Synth};
+use crate::input::{DisplayAction, DisplayPoint, EventSink, InputEngine, SharedRecorder, Synth};
 use crate::keycodes::{KEY_C, KEY_COMMAND, KEY_Q, KEY_RETURN, KEY_RIGHT_COMMAND, KEY_V, flags, mods};
-use crate::protocol::{AppEntry, AppOp};
+use crate::protocol::{AppEntry, AppOp, MouseButton};
 
 type VoiceCallback = Box<dyn Fn(u64, Option<u32>) + Send>;
 
@@ -408,7 +408,7 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
     f.rt.block_on(async {
         let mut ws = connect(f.port).await;
         send(&mut ws, hello("video-peer", json!({"method":"pin", "pin":f.host.pairing_info().pin}))).await;
-        recv_kind(&mut ws, "welcome").await;
+        assert_eq!(recv_kind(&mut ws, "welcome").await["features"]["displayTouch"], true);
         f.host.set_display_allowed("video-peer".into(), true);
         recv_kind(&mut ws, "displayAccess").await;
         let session = f.host.connected_devices()[0].session;
@@ -477,30 +477,50 @@ fn screen_video_negotiates_over_plain_websocket_and_stops_before_accepting_late_
         };
         assert!(!received.is_empty());
         let generation = generation.expect("capture must start only after video negotiation");
+        f.host.set_display_target(session, generation, Some(1));
+        f.host.set_display_target(session, generation + 1, Some(2));
         send(&mut ws, json!({"t":"displayTap", "id":1, "x":0.25, "y":0.5})).await;
         send(&mut ws, json!({"t":"displayTap", "id":2, "x":1.0, "y":0.5})).await;
+        send(&mut ws, json!({"t":"displayTouch", "id":2, "op":"dragStart", "x":0.25, "y":-0.1})).await;
+        send(&mut ws, json!({"t":"displayTouch", "id":1, "op":"rightClick", "x":0.25, "y":0.5})).await;
         send(&mut ws, json!({"t":"displayTap", "id":2, "x":0.25, "y":0.5})).await;
+        send(&mut ws, json!({"t":"displayTouch", "id":2, "op":"dragStart", "x":0.25, "y":0.5})).await;
+        send(&mut ws, json!({"t":"displayTouch", "id":2, "op":"move", "x":0.5, "y":0.5})).await;
         send(&mut ws, json!({"t":"ping", "id":986})).await;
         recv_kind(&mut ws, "pong").await;
-        let taps: Vec<_> = f.delegate.display_commands.lock().unwrap().iter()
-            .filter(|(_, command)| matches!(command, DisplayCommand::Tap { .. }))
-            .cloned().collect();
-        assert_eq!(taps, [(session, DisplayCommand::Tap { generation, x: 0.25, y: 0.5 })]);
-        f.host.display_tapped(session, generation, 1, 0.25, 0.5);
+        let point = DisplayPoint { display_id: 1, x: 0.25, y: 0.5 };
+        let moved = DisplayPoint { x: 0.5, ..point };
         f.shared.flush_engine();
-        assert_eq!(f.recorder.take(), [Synth::DisplayTap { display_id: 1, x: 0.25, y: 0.5, flags: 0 }]);
+        assert_eq!(f.recorder.take(), [
+            Synth::Display { point, action: DisplayAction::Click(MouseButton::Left, 1), flags: 0 },
+            Synth::Display { point, action: DisplayAction::Down, flags: 0 },
+            Synth::Display { point: moved, action: DisplayAction::Drag, flags: 0 },
+        ]);
+        f.host.set_display_target(session, generation, None);
+        send(&mut ws, json!({"t":"displayTap", "id":2, "x":0.25, "y":0.5})).await;
+        send(&mut ws, json!({"t":"ping", "id":985})).await;
+        recv_kind(&mut ws, "pong").await;
+        f.shared.flush_engine();
+        assert_eq!(f.recorder.take(), [Synth::Display { point: moved, action: DisplayAction::Up, flags: 0 }]);
 
+        f.host.set_display_target(session, generation, Some(1));
+        send(&mut ws, json!({"t":"displayTouch", "id":2, "op":"dragStart", "x":0.25, "y":0.5})).await;
         send(&mut ws, json!({"t":"displayStop", "id":1})).await;
         send(&mut ws, json!({"t":"ping", "id":987})).await;
         recv_kind(&mut ws, "pong").await;
+        f.shared.flush_engine();
+        assert_eq!(f.recorder.take(), [Synth::Display { point, action: DisplayAction::Down, flags: 0 }]);
         assert!(f.host.display_frame(session, generation, vec![0,0,0,1,0x65,0x88,0x84,0x21], timestamp, true), "an old stop cannot cancel the current view");
         send(&mut ws, json!({"t":"displayStop", "id":2})).await;
         loop { if recv_kind(&mut ws, "displayState").await["state"] == "stopped" { break; } }
         assert!(!f.host.display_frame(session, generation, vec![1], timestamp, true));
         assert!(f.delegate.display_commands.lock().unwrap().contains(&(session, DisplayCommand::Stop { generation })));
-        f.host.display_tapped(session, generation, 1, 0.25, 0.5);
+        f.host.set_display_target(session, generation, Some(1));
+        send(&mut ws, json!({"t":"displayTap", "id":2, "x":0.25, "y":0.5})).await;
+        send(&mut ws, json!({"t":"ping", "id":988})).await;
+        recv_kind(&mut ws, "pong").await;
         f.shared.flush_engine();
-        assert!(f.recorder.take().is_empty(), "a late tap must not reach the Mac");
+        assert_eq!(f.recorder.take(), [Synth::Display { point, action: DisplayAction::Up, flags: 0 }], "stopping must release a drag and reject late taps");
 
         // A client may reuse its own request ID. Late native failures and
         // cleanup from the prior worker must not cancel that replacement.

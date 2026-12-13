@@ -6,11 +6,10 @@ use std::time::{Duration, Instant};
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayIsActive, CGEvent, CGEventField, CGEventFlags, CGEventSource,
-    CGEventSourceStateID, CGEventTapLocation, CGEventType, CGGetActiveDisplayList, CGMouseButton, CGScrollEventUnit,
-    CGWarpMouseCursorPosition,
+    CGEventSourceStateID, CGEventType, CGGetActiveDisplayList, CGMouseButton, CGScrollEventUnit,
 };
 
-use super::{EVENT_MARKER, EventSink, GestureKind, Synth};
+use super::{DisplayAction, DisplayPoint, EVENT_MARKER, EventSink, GestureKind, Synth, scroll_phase};
 use crate::keycodes::{self, flags};
 use crate::protocol::{MediaKey, MouseButton};
 
@@ -235,7 +234,10 @@ impl MacSink {
     }
 
     fn post(event: &CGEvent) {
-        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
+        #[cfg(not(test))]
+        CGEvent::post(objc2_core_graphics::CGEventTapLocation::HIDEventTap, Some(event));
+        #[cfg(test)]
+        tests::record(event);
     }
 
     fn os_cursor(&self) -> CGPoint {
@@ -302,6 +304,10 @@ impl MacSink {
     fn mouse_move(&mut self, dx: f64, dy: f64, event_flags: u64, drag: Option<MouseButton>) {
         let start = self.current_position();
         let target = self.clamp_to_displays(CGPoint { x: start.x + dx, y: start.y + dy });
+        self.mouse_move_to(target, dx, dy, event_flags, drag);
+    }
+
+    fn mouse_move_to(&mut self, target: CGPoint, dx: f64, dy: f64, event_flags: u64, drag: Option<MouseButton>) {
         let (event_type, button) = match drag {
             None => (CGEventType::MouseMoved, CGMouseButton(0)),
             Some(MouseButton::Left) => (CGEventType::LeftMouseDragged, CGMouseButton(0)),
@@ -361,28 +367,59 @@ impl MacSink {
         Self::post(&event);
     }
 
-    fn display_tap(&mut self, display: CGDirectDisplayID, x: f64, y: f64, flags: u64) {
-        if !CGDisplayIsActive(display) {
+    fn display_input(&mut self, at: DisplayPoint, action: DisplayAction, flags: u64) {
+        let bounds = CGDisplayBounds(at.display_id);
+        if !CGDisplayIsActive(at.display_id) || bounds.size.width < 1.0 || bounds.size.height < 1.0 {
+            // A monitor can disappear between the press and the release.
+            match action {
+                DisplayAction::Up => self.mouse_button(MouseButton::Left, false, 1, flags),
+                DisplayAction::Scroll { phase: scroll_phase::ENDED | scroll_phase::CANCELLED, .. } => {
+                    let point = self.current_position();
+                    self.scroll(0.0, 0.0, scroll_phase::CANCELLED, 0, flags, point);
+                }
+                _ => {}
+            }
             return;
         }
-        let bounds = CGDisplayBounds(display);
-        if bounds.size.width < 1.0 || bounds.size.height < 1.0 {
-            return;
-        }
-        let point = CGPoint {
-            x: bounds.origin.x + (x * bounds.size.width).min(bounds.size.width - 0.5),
-            y: bounds.origin.y + (y * bounds.size.height).min(bounds.size.height - 0.5),
-        };
-        if CGWarpMouseCursorPosition(point).0 != 0 {
-            return;
-        }
-        self.position = Some(point);
-        self.delta_remainder = (0.0, 0.0);
-        self.mouse_button_at(MouseButton::Left, true, 1, flags, point);
-        self.mouse_button_at(MouseButton::Left, false, 1, flags, point);
+        self.display_event(bounds, at, action, flags);
     }
 
-    fn scroll(&mut self, dx: f64, dy: f64, phase: u8, momentum: u8, event_flags: u64) {
+    fn display_event(&mut self, bounds: CGRect, at: DisplayPoint, action: DisplayAction, flags: u64) {
+        let point = CGPoint {
+            x: bounds.origin.x + (at.x * bounds.size.width).min(bounds.size.width - 0.5),
+            y: bounds.origin.y + (at.y * bounds.size.height).min(bounds.size.height - 0.5),
+        };
+        // A cursor warp doesn't deliver a mouse-moved event. Post the move
+        // first and use the same global point for both halves of the click.
+        if matches!(
+            action,
+            DisplayAction::Focus
+                | DisplayAction::Click(..)
+                | DisplayAction::Down
+                | DisplayAction::Scroll { phase: scroll_phase::BEGAN, .. }
+        ) {
+            self.delta_remainder = (0.0, 0.0);
+            self.mouse_move_to(point, 0.0, 0.0, flags, None);
+        }
+        match action {
+            DisplayAction::Focus => {}
+            DisplayAction::Click(button, count) => {
+                self.mouse_button_at(button, true, count, flags, point);
+                self.mouse_button_at(button, false, count, flags, point);
+            }
+            DisplayAction::Down => self.mouse_button_at(MouseButton::Left, true, 1, flags, point),
+            DisplayAction::Drag => {
+                let last = self.position.unwrap_or(point);
+                self.mouse_move_to(point, point.x - last.x, point.y - last.y, flags, Some(MouseButton::Left));
+            }
+            DisplayAction::Up => self.mouse_button_at(MouseButton::Left, false, 1, flags, point),
+            DisplayAction::Scroll { dx, dy, phase } => {
+                self.scroll(dx * bounds.size.width, dy * bounds.size.height, phase, 0, flags, point);
+            }
+        }
+    }
+
+    fn scroll(&mut self, dx: f64, dy: f64, phase: u8, momentum: u8, event_flags: u64, point: CGPoint) {
         if phase == super::scroll_phase::BEGAN {
             self.scroll_remainder = (0.0, 0.0);
         }
@@ -410,7 +447,7 @@ impl MacSink {
         CGEvent::set_double_value_field(e, CGEventField::ScrollWheelEventFixedPtDeltaAxis2, dx);
         let caps = self.caps_flag();
         CGEvent::set_flags(e, CGEventFlags(event_flags | caps));
-        CGEvent::set_location(e, self.current_position());
+        CGEvent::set_location(e, point);
         Self::post(&event);
     }
 
@@ -561,8 +598,11 @@ impl EventSink for MacSink {
             Synth::Text { text } => self.text(&text),
             Synth::Move { dx, dy, flags, drag } => self.mouse_move(dx, dy, flags, drag),
             Synth::Button { button, down, clicks, flags } => self.mouse_button(button, down, clicks, flags),
-            Synth::DisplayTap { display_id, x, y, flags } => self.display_tap(display_id, x, y, flags),
-            Synth::Scroll { dx, dy, phase, momentum, flags } => self.scroll(dx, dy, phase, momentum, flags),
+            Synth::Display { point, action, flags } => self.display_input(point, action, flags),
+            Synth::Scroll { dx, dy, phase, momentum, flags } => {
+                let point = self.current_position();
+                self.scroll(dx, dy, phase, momentum, flags, point);
+            }
             Synth::Media { key, down } => self.media(key, down),
             Synth::Gesture { kind, phase, value, flags } => self.gesture(kind, phase, value, flags),
             Synth::ToggleCapsLock => self.toggle_caps_lock(),
@@ -596,4 +636,76 @@ fn keycodes_is_down(code: u16, event_flags: u64) -> bool {
         let device = m.flags & !keycodes::wire_to_generic_flags(m.wire);
         if device == 0 { event_flags & m.flags != 0 } else { event_flags & device != 0 }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use objc2_core_foundation::CGSize;
+
+    use super::*;
+
+    // Inspect real Quartz events without delivering them to the user's desktop.
+    thread_local! {
+        static EVENTS: RefCell<Vec<CFRetained<CGEvent>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn record(event: &CGEvent) {
+        EVENTS.with_borrow_mut(|events| events.push(CGEvent::new_copy(Some(event)).unwrap()));
+    }
+
+    #[test]
+    fn display_contacts_post_positioned_quartz_events_on_an_offset_monitor() {
+        let mut sink = MacSink::new();
+        let bounds =
+            CGRect { origin: CGPoint { x: -1600.0, y: -200.0 }, size: CGSize { width: 1600.0, height: 1000.0 } };
+        let start = DisplayPoint { display_id: 1, x: 0.25, y: 0.5 };
+        let end = DisplayPoint { x: 0.5, ..start };
+        sink.display_event(bounds, start, DisplayAction::Click(MouseButton::Left, 2), flags::SHIFT);
+        sink.display_event(bounds, start, DisplayAction::Click(MouseButton::Right, 1), 0);
+        sink.display_event(bounds, start, DisplayAction::Down, 0);
+        sink.display_event(bounds, end, DisplayAction::Drag, 0);
+        sink.display_event(bounds, end, DisplayAction::Up, 0);
+        sink.display_event(bounds, start, DisplayAction::Scroll { phase: scroll_phase::BEGAN, dx: 0.0, dy: 0.0 }, 0);
+        sink.display_event(
+            bounds,
+            start,
+            DisplayAction::Scroll { phase: scroll_phase::CHANGED, dx: 0.0, dy: -0.125 },
+            0,
+        );
+        let events = EVENTS.take();
+        let kinds: Vec<_> = events.iter().map(|event| CGEvent::r#type(Some(event))).collect();
+        assert_eq!(
+            kinds,
+            [
+                CGEventType::MouseMoved,
+                CGEventType::LeftMouseDown,
+                CGEventType::LeftMouseUp,
+                CGEventType::MouseMoved,
+                CGEventType::RightMouseDown,
+                CGEventType::RightMouseUp,
+                CGEventType::MouseMoved,
+                CGEventType::LeftMouseDown,
+                CGEventType::LeftMouseDragged,
+                CGEventType::LeftMouseUp,
+                CGEventType::MouseMoved,
+                CGEventType::ScrollWheel,
+                CGEventType::ScrollWheel,
+            ]
+        );
+        for (index, event) in events.iter().enumerate() {
+            let x = if matches!(index, 8 | 9) { -800.0 } else { -1200.0 };
+            assert_eq!(CGEvent::location(Some(event)), CGPoint { x, y: 300.0 });
+            if matches!(index, 1 | 2) {
+                assert_eq!(CGEvent::integer_value_field(Some(event), CGEventField::MouseEventClickState), 2);
+                assert_ne!(CGEvent::flags(Some(event)).0 & flags::SHIFT, 0);
+            }
+        }
+        assert_eq!(CGEvent::integer_value_field(Some(&events[8]), CGEventField::MouseEventDeltaX), 400);
+        assert_eq!(
+            CGEvent::integer_value_field(Some(&events[12]), CGEventField::ScrollWheelEventPointDeltaAxis1),
+            -125
+        );
+    }
 }

@@ -137,13 +137,6 @@ private actor DisplayController {
             await active?.configure(fps: Int(fps), bitrate: Int(bitrate))
         case let .keyFrame(generation):
             if gate.contains(generation), active?.generation == generation { active?.requestKeyframe() }
-        case let .focus(generation):
-            guard gate.contains(generation), active?.generation == generation, Permissions.isTrusted(), let display = active?.displayID else { return }
-            let bounds = CGDisplayBounds(display)
-            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
-        case let .tap(generation, x, y):
-            guard gate.contains(generation), active?.generation == generation, let display = active?.displayID else { return }
-            reference.host?.displayTapped(session: session, generation: generation, displayId: display, x: x, y: y)
         case let .stop(generation):
             if pendingConfigure?.generation == generation { pendingConfigure = nil }
             guard active?.generation == generation else { return }
@@ -158,6 +151,9 @@ private actor DisplayController {
         revision &+= 1
         let ticket = revision
         let previous = active
+        // A monitor change can replace the capture within the same viewing lease.
+        // Retire the old input target before yielding, not after the new stream starts.
+        reference.host?.setDisplayTarget(session: config.session, generation: config.generation, displayId: nil)
         active = nil
         settings = nil
         await previous?.stop()
@@ -185,6 +181,8 @@ private actor DisplayController {
                     settings = nil
                 }
                 await capture.stop()
+            } else {
+                reference.host?.setDisplayTarget(session: config.session, generation: config.generation, displayId: capture.displayID)
             }
         } catch {
             if let created {

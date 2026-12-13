@@ -332,6 +332,7 @@ impl Shared {
             display_requests: true,
             display_original: true,
             display_tap: true,
+            display_touch: true,
             window_moves: self.delegate.supports_window_moves(),
             active_app: true,
             find_pointer: true,
@@ -874,6 +875,9 @@ impl CoreHost {
 
     /// Accessibility permission was granted or revoked.
     pub fn permission_changed(&self) {
+        if !(self.shared.permission)() {
+            self.shared.displays.interrupt_input(&self.shared);
+        }
         self.send_features();
     }
 
@@ -986,8 +990,9 @@ impl CoreHost {
         self.shared.displays.failed(&self.shared, session, generation, &message);
     }
 
-    pub fn display_tapped(&self, session: u64, generation: u64, display_id: u32, x: f64, y: f64) {
-        self.shared.displays.post_tap(&self.shared, session, generation, display_id, x, y);
+    /// Only the native capture knows the current Core Graphics display ID.
+    pub fn set_display_target(&self, session: u64, generation: u64, display_id: Option<u32>) {
+        self.shared.displays.set_target(&self.shared, session, generation, display_id);
     }
 
     pub fn can_move_window(&self, session: u64) -> bool {

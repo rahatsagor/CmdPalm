@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::keycodes::KeyCode;
-use crate::protocol::{MediaKey, MouseButton, PressOp};
+use crate::protocol::{DisplayOp, MediaKey, MouseButton, PressOp};
 
 pub use engine::{InputEngine, Notice};
 
@@ -69,6 +69,29 @@ impl GestureKind {
     }
 }
 
+/// A point on the current capture, independent of stream quality and Retina scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DisplayPoint {
+    pub display_id: u32,
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DisplayAction {
+    Focus,
+    Click(MouseButton, i64),
+    Down,
+    Drag,
+    Up,
+    /// Deltas are fractions of the display size, anchored at the first touch.
+    Scroll {
+        dx: f64,
+        dy: f64,
+        phase: u8,
+    },
+}
+
 /// A platform-neutral synthetic event. `flags` never includes Caps Lock or
 /// the non-coalesced bit; the sink adds those from live system state.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,10 +126,9 @@ pub enum Synth {
         clicks: i64,
         flags: u64,
     },
-    DisplayTap {
-        display_id: u32,
-        x: f64,
-        y: f64,
+    Display {
+        point: DisplayPoint,
+        action: DisplayAction,
         flags: u64,
     },
     Scroll {
@@ -475,14 +497,14 @@ pub enum Command {
         session: SessionId,
         input: Input,
     },
-    DisplayTap {
+    Display {
         session: SessionId,
-        display_id: u32,
-        x: f64,
-        y: f64,
-        stopped: Arc<AtomicBool>,
+        point: DisplayPoint,
+        op: DisplayOp,
+        retired: Arc<AtomicBool>,
         deadline: Instant,
     },
+    EndDisplay(SessionId),
     Alive(SessionId),
     EndSession(SessionId),
     SetPaused(bool),

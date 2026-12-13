@@ -3,7 +3,7 @@
 import { reactive, watch } from 'vue'
 import { onMessage, send, state as connection } from './connection'
 import { releaseAll } from './input'
-import type { DisplayInfo } from './protocol'
+import type { DisplayInfo, DisplayTouchOp } from './protocol'
 import { settings } from './settings'
 import { ScreenImageAssembler, ScreenImageRenderer } from './screenImages'
 
@@ -289,6 +289,12 @@ export function focusDisplay() {
 export function tapDisplay(x: number, y: number) {
   const id = interactiveStream()
   return id !== null && !!connection.features.displayTap && send({ t: 'displayTap', id, x, y })
+}
+
+export function touchDisplay(op: DisplayTouchOp, x: number, y: number) {
+  // An interruption or lost capability blocks new input but must still let a drag release.
+  const id = op === 'cancel' ? streamId : connection.features.displayTouch ? interactiveStream() : null
+  return id !== null && send({ t: 'displayTouch', id, op, x, y })
 }
 
 export function activateScreen(element: HTMLVideoElement, image?: HTMLCanvasElement) {
