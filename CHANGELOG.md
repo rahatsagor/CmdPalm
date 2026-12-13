@@ -20,6 +20,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Mac app
 
 - The Deck settings page updates its page and button counts as soon as a phone saves changes, instead of checking every two seconds.
+- Long lists of devices and requests scroll inside the menu bar panel, keeping Pause, Settings and Quit in reach even while pairing another phone.
 - CmdPalm is a little smaller because its security code now uses one crypto
   library instead of two.
 - The license notices bundled with the app are much shorter because texts

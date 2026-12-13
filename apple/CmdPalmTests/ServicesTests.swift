@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import CmdPalm
 
@@ -282,6 +283,21 @@ import Testing
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(Preferences(defaults: defaults).linkAddress == .hostName)
+    }
+}
+
+@Suite @MainActor struct MenuLayoutTests {
+    @Test func menuFitsAShortListAndCapsAnOverflowingList() {
+        func height(rows: Int) -> CGFloat {
+            let view = MenuSections(limit: 430) {
+                VStack(spacing: 0) {
+                    ForEach(0 ..< rows, id: \.self) { _ in Color.clear.frame(height: 48) }
+                }
+            }
+            return NSHostingView(rootView: view.frame(width: 320)).fittingSize.height
+        }
+        #expect(height(rows: 2) == 96)
+        #expect(height(rows: 16) == 430)
     }
 }
 

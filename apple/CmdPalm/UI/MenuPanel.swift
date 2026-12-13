@@ -41,6 +41,7 @@ struct MenuPanel: View {
     @Environment(Permissions.self) private var permissions
     @Environment(Updater.self) private var updater
     @State private var showPairing = false
+    @State private var sectionLimit: CGFloat = 540
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,24 +50,25 @@ struct MenuPanel: View {
                 .padding(.top, 14)
                 .padding(.bottom, 12)
             Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                alerts
-                ForEach(host.approvals, id: \.id) { request in
-                    ApprovalRow(request: request)
+            MenuSections(limit: sectionLimit) {
+                VStack(alignment: .leading, spacing: 12) {
+                    alerts
+                    ForEach(host.approvals, id: \.id) { request in
+                        ApprovalRow(request: request)
+                    }
+                    ForEach(host.displayApprovals, id: \.id) { request in
+                        DisplayApprovalRow(request: request, inMenu: true)
+                    }
+                    if !host.connected.isEmpty {
+                        devices
+                    }
+                    if host.connected.isEmpty || showPairing {
+                        pairing
+                            .transition(.opacity)
+                    }
                 }
-                ForEach(host.displayApprovals, id: \.id) { request in
-                    DisplayApprovalRow(request: request, inMenu: true)
-                }
-                if !host.connected.isEmpty {
-                    devices
-                }
-                if host.connected.isEmpty || showPairing {
-                    pairing
-                        .transition(.opacity)
-                }
+                .padding(12)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
             Divider()
             footer
                 .padding(6)
@@ -75,6 +77,11 @@ struct MenuPanel: View {
         .animation(.snappy(duration: 0.2), value: showPairing)
         .animation(.snappy(duration: 0.2), value: host.connected)
         .onAppear {
+            // The menu may be on a different display from the active window.
+            let point = NSEvent.mouseLocation
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main {
+                sectionLimit = max(160, screen.visibleFrame.height - 180)
+            }
             if host.isRunning { host.refreshPairing() }
             permissions.refresh()
         }
@@ -197,6 +204,21 @@ struct MenuPanel: View {
         case .stopped: .gray
         case .failed: .red
         }
+    }
+}
+
+/// Keep Pause, Settings and Quit in place when the device list, approvals
+/// and pairing code together would be taller than the available screen.
+struct MenuSections<Content: View>: View {
+    let limit: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+            ScrollView { content }.frame(height: limit)
+        }
+        .frame(maxHeight: limit)
     }
 }
 
