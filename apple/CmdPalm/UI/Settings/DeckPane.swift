@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct DeckPane: View {
     @Environment(HostController.self) private var host
     @Environment(Preferences.self) private var preferences
-    @State private var summary = ""
     @State private var error: String?
     @State private var confirmReset = false
     @State private var confirmShell = false
@@ -54,20 +53,12 @@ struct DeckPane: View {
             }
         }
         .settingsForm()
-        .task {
-            // Phones edit the deck too, and the core sends no event for that.
-            while !Task.isCancelled {
-                refresh()
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
         .confirmationDialog("Reset the deck?", isPresented: $confirmReset) {
             Button("Reset Deck", role: .destructive) {
                 error = nil
                 Task {
                     do {
                         try await host.resetDeck()
-                        refresh()
                     } catch let failure as HostError {
                         if case let .Failed(message) = failure { self.error = "Couldn’t reset the deck: \(message)" }
                     } catch {
@@ -85,13 +76,13 @@ struct DeckPane: View {
         }
     }
 
-    private func refresh() {
-        let deck = host.deckSummary()
+    private var summary: String {
+        let deck = host.deckSummary
         let pages = Int(deck.pages)
         let tiles = Int(deck.buttons)
         let pageText = pages == 1 ? "1 page" : "\(pages) pages"
         let tileText = tiles == 1 ? "1 button" : "\(tiles) buttons"
-        summary = "\(pageText), \(tileText)"
+        return "\(pageText), \(tileText)"
     }
 
     private func exportDeck() {
@@ -138,7 +129,6 @@ struct DeckPane: View {
                 Task {
                     do {
                         try await host.importDeck(json)
-                        refresh()
                     } catch let failure as HostError {
                         if case let .Failed(message) = failure { self.error = "Couldn’t import the deck: \(message)" }
                     } catch {

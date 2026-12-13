@@ -139,6 +139,7 @@ pub enum HostEvent {
     },
     SessionsChanged,
     DevicesChanged,
+    DeckChanged,
     PairingChanged,
     ApprovalRequested {
         request: ApprovalRequest,

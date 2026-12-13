@@ -18,6 +18,7 @@ final class HostController {
     private(set) var pairingExpiry = Date.distantPast
     private(set) var connected: [ConnectedDevice] = []
     private(set) var trusted: [TrustedDevice] = []
+    private(set) var deckSummary = DeckSummary(pages: 0, buttons: 0)
     private(set) var approvals: [ApprovalRequest] = [] {
         didSet {
             if Self.shownKey(oldValue.first, displayApprovals.first) != Self.shownKey(approvals.first, displayApprovals.first) { refusedRemoteGrant = false }
@@ -103,6 +104,7 @@ final class HostController {
         observeSystem()
         volume.start()
         trusted = host.trustedDevices()
+        deckSummary = host.deckSummary()
     }
 
     var isRunning: Bool {
@@ -264,8 +266,6 @@ final class HostController {
 
     func deckJSON() -> String { host.deckJson() }
 
-    func deckSummary() -> DeckSummary { host.deckSummary() }
-
     func importDeck(_ json: String) async throws {
         let host = host!
         try await Task.detached { try host.setDeckJson(json: json) }.value
@@ -308,6 +308,8 @@ final class HostController {
         case .devicesChanged:
             trusted = host.trustedDevices()
             connected = host.connectedDevices()
+        case .deckChanged:
+            deckSummary = host.deckSummary()
         case .pairingChanged:
             refreshPairing()
         case let .approvalRequested(request):

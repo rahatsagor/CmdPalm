@@ -2117,6 +2117,8 @@ fn deck_saves_acknowledge_persistence_and_reject_stale_revisions() {
         assert_eq!(rejected["revision"], 1);
         assert!(rejected["message"].as_str().unwrap().contains("another device"));
         assert_eq!(serde_json::from_str::<Value>(&f.host.deck_json()).unwrap()["pages"][0]["name"], "Phone edit");
+        let events = f.delegate.events.lock().unwrap();
+        assert_eq!(events.iter().filter(|e| matches!(e, HostEvent::DeckChanged)).count(), 1);
     });
 }
 
@@ -2136,6 +2138,7 @@ fn failed_deck_writes_are_acknowledged_without_changing_the_deck() {
         assert_eq!(rejected["ok"], false);
         assert_eq!(rejected["revision"], 0);
         assert_eq!(serde_json::from_str::<Value>(&f.host.deck_json()).unwrap(), initial["deck"]);
+        assert!(!f.delegate.events.lock().unwrap().contains(&HostEvent::DeckChanged));
     });
 }
 
@@ -2228,6 +2231,7 @@ fn deck_summary_counts_pages_and_buttons_without_the_json() {
     ]});
     f.host.set_deck_json(deck.to_string()).unwrap();
     assert_eq!(f.host.deck_summary(), DeckSummary { pages: 2, buttons: 3 });
+    assert!(f.delegate.events.lock().unwrap().contains(&HostEvent::DeckChanged));
 }
 
 #[test]

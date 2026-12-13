@@ -19,6 +19,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Mac app
 
+- The Deck settings page updates its page and button counts as soon as a phone saves changes, instead of checking every two seconds.
 - CmdPalm is a little smaller because its security code now uses one crypto
   library instead of two.
 - The license notices bundled with the app are much shorter because texts

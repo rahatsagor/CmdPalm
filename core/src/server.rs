@@ -99,6 +99,8 @@ pub(crate) fn save_deck_version(
         state.deck_revision
     };
     shared.broadcast(ServerMessage::Deck { deck, revision });
+    drop(newest);
+    shared.emit(HostEvent::DeckChanged);
     Ok(revision)
 }
 
