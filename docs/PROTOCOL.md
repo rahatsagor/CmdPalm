@@ -183,6 +183,11 @@ Little-endian. The first byte is the type.
 | `0x05` | `kind: u8, phase: u8, value: f32` | A trackpad gesture for apps to handle. Kinds: 1 zoom (`value` is the change in magnification, as a fraction), 2 rotate (degrees, counterclockwise), 3 smart zoom (phase and value unused). Phases as for scrolling; zoom and rotation can run at once, and the Mac ends one that stops getting updates for a second. |
 | `0x10` | `pcm: i16…` | Microphone audio for voice typing: 16 kHz, mono. |
 
+The phone combines relative motion while the socket is backed up. It drops
+unsent batches after 100 ms, on pause, on release-all or on disconnect.
+Fresh deltas precede clicks and button lifts. End and cancel messages do not
+wait for the backlog to drain.
+
 ### Actions
 
 `{"t":"action","action":{…},"id":n}` runs an action. If `id` is given, the Mac
