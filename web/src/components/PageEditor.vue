@@ -62,7 +62,7 @@ function save() {
         </div>
       </div>
       <p class="pt-1 pb-3 text-[13px] leading-snug text-muted">
-        On a phone held upright. Wider screens fit more, and Settings → Deck changes the button size on this device.
+        On a phone held upright. Smaller screens may show fewer columns to keep buttons easy to tap. Adjust button size in Settings → Deck on this device.
       </p>
 
       <div v-if="state.features.activeApp || appId" class="space-y-2 py-2">

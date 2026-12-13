@@ -9,7 +9,7 @@ import Sheet from '@/components/Sheet.vue'
 import TileFace from '@/components/TileFace.vue'
 import { notify, onMessage, runAction, send, state } from '@/lib/connection'
 import { LIMITS, STARTER_PAGES, clone, deckHistory, makeStarterPage, newId, newPage, newTile, pageForApp, redoDeck, saveDeck, undoDeck } from '@/lib/deck'
-import { REFERENCE_WIDTH, deckColumns, tileWidth } from '@/lib/deckGrid'
+import { REFERENCE_WIDTH, deckColumns, tileGap, tileWidth } from '@/lib/deckGrid'
 import { viewerFullscreen } from '@/lib/display'
 import { haptic } from '@/lib/haptics'
 import { onPageHidden } from '@/lib/heldPointers'
@@ -63,8 +63,15 @@ watch(scroller, (el, old) => {
 })
 onBeforeUnmount(() => resizer?.disconnect())
 
-const columns = (p: DeckPage) => deckColumns(p.columns, gridWidth.value, settings.deckButtonSize)
-const tileSize = (p: DeckPage) => tileWidth(columns(p), gridWidth.value || REFERENCE_WIDTH)
+const grids = computed(() => pages.value.map((page) => {
+  const width = gridWidth.value || REFERENCE_WIDTH
+  const columns = deckColumns(page.columns, width, settings.deckButtonSize)
+  return {
+    page,
+    size: tileWidth(columns, width),
+    style: { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: `${tileGap(columns, width)}px` },
+  }
+}))
 
 async function mutate(change: (deck: Deck) => void): Promise<boolean> {
   if (!deck.value || deckHistory.saving) return false
@@ -545,14 +552,14 @@ const dragged = computed(() => (press.value?.moved && editing.value ? pageById(p
       @scroll.passive="onScroll"
     >
       <section
-        v-for="(p, pi) in pages"
+        v-for="({ page: p, size, style }, pi) in grids"
         v-show="!editing || pi === index"
         :key="p.id"
         class="no-scrollbar h-full w-full shrink-0 snap-start overflow-y-auto overscroll-contain px-3 pb-3"
         role="tabpanel"
         :aria-label="p.name"
       >
-        <div class="grid gap-2.5" :style="{ gridTemplateColumns: `repeat(${columns(p)}, minmax(0, 1fr))` }">
+        <div class="grid" :style="style">
           <label
             v-for="(tile, ti) in p.tiles"
             :key="tile.id"
@@ -579,7 +586,7 @@ const dragged = computed(() => (press.value?.moved && editing.value ? pageById(p
             @keydown.space.prevent="activate(p.id, tile)"
             @contextmenu.prevent
           >
-            <TileFace :tile="tile" :size="tileSize(p)" />
+            <TileFace :tile="tile" :size="size" />
             <span v-if="status.get(tile.id) === 'running'" class="absolute inset-0 grid place-items-center rounded-[22px] bg-bg/50">
               <LoaderCircle class="animate-spin" :size="20" />
             </span>
@@ -612,7 +619,7 @@ const dragged = computed(() => (press.value?.moved && editing.value ? pageById(p
       :class="!dragged.color && 'bg-surface-2'"
       :style="{ left: `${ghost.x}px`, top: `${ghost.y}px`, width: `${press.width}px`, height: `${press.height}px`, transform: 'scale(1.06)', ...tileStyle(dragged) }"
     >
-      <TileFace :tile="dragged" :size="page ? tileSize(page) : 0" />
+      <TileFace :tile="dragged" :size="grids[index]?.size" />
     </div>
 
     <TileEditor

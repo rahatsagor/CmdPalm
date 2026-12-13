@@ -28,8 +28,13 @@ describe('deck columns', () => {
 
   it('keeps buttons big enough to tap at the smallest size', () => {
     expect(tileWidth(4, REFERENCE_WIDTH)).toBe(84)
-    for (const width of [320, REFERENCE_WIDTH, 406, 820, 1024]) {
-      expect(tileWidth(deckColumns(4, width, DECK_SIZE.min), width)).toBeGreaterThanOrEqual(44)
+    // A 320 px phone leaves 296 px after the page's side padding.
+    expect(deckColumns(8, 296, 1)).toBe(6)
+    expect(deckColumns(8, REFERENCE_WIDTH, 1)).toBe(8)
+    for (const width of [296, 320, REFERENCE_WIDTH, 406, 456, 820, 1024]) {
+      for (const columns of [1, 4, 6, 8]) {
+        expect(tileWidth(deckColumns(columns, width, DECK_SIZE.min), width)).toBeGreaterThanOrEqual(44)
+      }
     }
   })
 })
