@@ -39,6 +39,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Apps, pickers and Deck load Mac icons as they come into view instead of downloading the whole catalog up front.
 - Trackpads draw touch indicators once per frame without delaying pointer or gesture input.
 - Dense Deck pages tighten the spacing or show fewer columns to keep buttons at least 44 pixels wide on small phones. This does not change the page on other devices.
+- Deck labels have more room so words like “Screenshot” don’t wrap by a single letter.
 - Saving a large Deck no longer copies and reprocesses the entire undo history on every edit.
 - Live typing checks just the changed text instead of splitting the entire draft into characters on every keystroke.
 - The typing field on Trackpad and Keyboard keeps two full lines visible when the phone keyboard leaves little room.
