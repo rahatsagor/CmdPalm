@@ -9,6 +9,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-24
+
+### Fixed
+
+- The Mac menu now fits the pairing code without leaving large blank spaces above and below it.
+- Connecting your phone no longer leaves a blank panel below the header. Your device, **Pair Another**, **Settings** and **Quit CmdPalm** stay visible as the menu resizes.
+
 ## [1.2.0] - 2026-12-24
 
 You can now control your Mac by touching the live picture on your phone. Pin the picture while you type, dictate straight from Trackpad, and let Deck bring up the shortcuts for the app you’re using.
@@ -906,7 +913,7 @@ The first release.
   device, so they survive a cleared browser, and you can copy them from
   another device.
 
-[Unreleased]: https://github.com/rahatsagor/CmdPalm/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/rahatsagor/CmdPalm/compare/v1.2.1...HEAD
 [0.7.0]: https://github.com/rahatsagor/CmdPalm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rahatsagor/CmdPalm/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/rahatsagor/CmdPalm/compare/v0.5.1...v0.5.2
@@ -924,3 +931,4 @@ The first release.
 [1.0.0]: https://github.com/rahatsagor/CmdPalm/compare/v0.8.1...v1.0.0
 [1.1.0]: https://github.com/rahatsagor/CmdPalm/compare/v1.0.0...v1.1.0
 [1.2.0]: https://github.com/rahatsagor/CmdPalm/compare/v1.1.0...v1.2.0
+[1.2.1]: https://github.com/rahatsagor/CmdPalm/compare/v1.2.0...v1.2.1
