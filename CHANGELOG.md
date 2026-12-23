@@ -9,73 +9,59 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Security
+## [1.2.0] - 2026-12-24
 
-- Turning on **Allow pairing with a PIN**, **Allow devices to ask to pair** or
-  **Accept connections through a proxy on this Mac** now needs the Mac's own
-  trackpad, mouse or keyboard; clicks and keys CmdPalm sends for a phone are
-  ignored. If you turned on **Let paired devices approve requests**, paired
-  devices can turn these on too.
+You can now control your Mac by touching the live picture on your phone. Pin the picture while you type, dictate straight from Trackpad, and let Deck bring up the shortcuts for the app you’re using.
 
-### Mac app
+### Control your Mac from the picture
 
-- The Deck settings page updates its page and button counts as soon as a phone saves changes, instead of checking every two seconds.
-- Long lists of devices and requests scroll inside the menu bar panel, keeping Pause, Settings and Quit in reach even while pairing another phone.
-- CmdPalm is a little smaller because its security code now uses one crypto
-  library instead of two.
-- The license notices bundled with the app are much shorter because texts
-  shared by many components are printed once instead of repeated.
-- The release download is smaller, and the app no longer contains folder names from the computer that built it.
+- **Tap to click** is on by default in fullscreen. Double-tap to open an item, swipe to scroll, hold and lift to right-click, or hold and move to drag. For the smaller preview, enable **Tap display to click** in Display options.
+- With **Touch on**, pinch or rotate with two fingers to zoom or turn content in supported Mac apps. Double-tap with two fingers for Smart Zoom. Gestures target the point between your fingers.
+- Tap **Touch on** to switch to **View only**. Pinch and pan the picture on your phone, keep hardware keyboard input local and disable **Pointer here**. CmdPalm remembers this choice separately from preview clicks.
+- Rotate the fullscreen picture left or right while holding the phone upright. Tap the angle to reset it. Fullscreen drags in Chrome no longer select the viewer instructions.
+- **Pin a live preview** to keep watching while using other tabs. Drag the picture or grip, tap the grip to change corners, or tap the picture to return to Display. Go fullscreen and exit back to the same tab, or stop viewing directly from the card.
+- The floating preview fits above the typing panel and keeps Send accessible. Its controls line up in one row when space is tight. Smaller landscape screens can fit the trackpad beside the picture, and you can scroll the access instructions in a short preview.
 
-### Phone client
+### Trackpad, typing and dictation
 
-- Updating from 1.1.0 keeps newer settings saved on the Mac when you haven’t changed them on the phone.
-- Clicking with the trackpad or tapping the Mac picture starts a fresh Live edit, so correcting text won’t erase words at the new cursor position.
-- Display keeps unsent text when you switch tabs, even with the preview pinned. Returning to the keyboard lets you review the draft before sending it.
-- Landscape navigation keeps Settings and Release all within reach. Short phones use two columns of tabs, and the selected section is easier to spot in portrait. Releasing the keys no longer covers the next control with a banner.
-- Media puts playback and volume beside the other controls in landscape. On a short portrait screen, you can reach the brightness and backlight buttons without scrolling. The volume slider shows a percentage.
-- Display now fits the trackpad beside the picture on smaller landscape phones and keeps screen access instructions scrollable in a short preview.
-- Settings keeps the selected controls in view on short screens and gives the Mac name and response time more space.
-- Reopening Settings no longer leaves extra network retry listeners running after the sheet closes.
-- The trackpad starts without waiting for the display and action editing tools to load.
-- Switching apps on the Mac no longer reloads the phone’s app list in the background. Apps and app pickers catch up once when you return.
-- Apps, pickers and Deck load Mac icons as they come into view instead of downloading the whole catalog up front.
-- Trackpads draw touch indicators once per frame without delaying pointer or gesture input.
-- Dense Deck pages tighten the spacing or show fewer columns to keep buttons at least 44 pixels wide on small phones. This does not change the page on other devices.
-- Deck labels have more room so words like “Screenshot” don’t wrap by a single letter.
-- Saving a large Deck no longer copies and reprocesses the entire undo history on every edit.
-- Live typing checks just the changed text instead of splitting the entire draft into characters on every keystroke.
-- The typing field on Trackpad and Keyboard keeps two full lines visible when the phone keyboard leaves little room.
-- Tap **Find My Pointer** on Trackpad to highlight the cursor on the Mac without moving it. It also works as a Deck button or gesture.
-- Turn on **Quick Actions** in Trackpad settings to add, name and reorder up to five shortcuts above the pad. Each device can have its own row without changing the shared Deck.
-- Dictate directly from the Trackpad with the microphone button on an encrypted connection.
-- Stop dictation even while the microphone is opening. The typing panel clears its listening preview on Stop and still accepts the final words.
-- Late clipboard and dictation results no longer type into another window after you leave the typing panel, pause control or disconnect.
-- Turn on **Simple typing layout** in Keyboard settings to make more room for the trackpad. On short screens, the extra key rows tuck away automatically so you can still reach the typing controls.
-- Live typing keeps unsent edits for review after reconnecting. Switching tabs starts a fresh edit so corrections won’t backspace over another window’s text.
-- When the Mac restarts sharing, the phone stops sending input and starts reconnecting without waiting for the old connection to close. The latency reading resets with the connection.
-- New Home Screen shortcuts use a short label based on the Mac’s name so you can tell your Macs apart.
-- Pin a live Display preview while using other tabs. Drag it or tap the grip to move it, tap the picture to open Display, or go fullscreen and return to the same tab.
-- Rotate the fullscreen picture left or right to use the long edge of your phone without switching to landscape. Tap the angle to return upright.
-- The pinned picture fits over the trackpad instead of covering the typing panel or Send. Its buttons line up in one row when space is tight.
-- Checking for displays no longer releases a held key or triggers an extra vibration.
-- Opening the fullscreen display turns off the microphone, cancels pending pastes and stops held controls on the tab it covers.
-- Tap to click now works by default in fullscreen. Tap **Touch on** to switch to **View only**, which also keeps hardware keys on your device. The smaller preview still needs **Tap display to click** in Display options.
-- Double-tap an item to open it. In fullscreen, swipe to scroll, hold and lift to right-click, or hold and move to drag.
-- With **Touch on**, pinch, rotate or double-tap with two fingers to zoom, turn or Smart Zoom in supported Mac apps. Switch to **View only** to pinch and pan the picture on the phone instead.
-- Buffered frames no longer turn clicks back on while the video connection is interrupted.
-- Live video and HD text start connecting to the Mac without waiting for the browser to finish checking every network interface.
-- Touch and hold an open app in Apps to move its front window to another display. Refresh the list right there after connecting a monitor, or see what to do if the window can’t move.
-- Link Deck pages to Mac apps and turn on **Follow active app** to show the right shortcuts automatically. Pin a page to keep it in view, or add a starter page for Keynote or VS Code.
-- Deck stops following Mac apps in the background or while control is paused. Following also resumes if another device removes the page you were editing.
-- Dragging Deck pages and custom keyboard tabs on a touchscreen no longer cancels the reorder as soon as you move your finger.
-- Interrupted touches release mouse buttons, keys and media controls without leaving a modifier on. Volume buttons stop repeating if the Mac switches to a volume slider.
-- The trackpad combines movement during brief network slowdowns and drops stale movement rather than jumping or scrolling when the connection recovers.
-- The volume slider keeps your last adjustment even when the Mac replies slowly. A delayed slider update no longer undoes Mute.
-- The phone app loads faster on slow connections because the Mac sends its
-  compressed files when the browser accepts them.
-- When a browser or proxy checks several cached versions of a phone app file,
-  the Mac skips resending it if one matches.
+- **Find My Pointer** highlights the Mac cursor without moving it. Try it on Trackpad or assign it to a Deck button or gesture.
+- Enable **Quick Actions** in Trackpad settings to add, name and reorder up to five shortcuts above the pad. Each device gets its own row without changing the shared Deck.
+- On an encrypted connection, tap the Trackpad microphone to **dictate directly** into the active Mac window. You can stop even while the microphone is opening. Stop clears the listening preview while still accepting the final words.
+- **Simple typing layout** in Keyboard settings makes more room for the trackpad. Extra key rows tuck away on short screens, and Trackpad and Keyboard keep two lines of text visible above the phone keyboard.
+- Live typing starts a fresh edit after you switch tabs, click with the trackpad or tap the Mac picture. Corrections won’t delete text at the new cursor position. Unsent edits stay available for review after reconnecting.
+- Display keeps unsent drafts across tab changes, including when the picture is pinned. Returning to the keyboard lets you review the text before sending it.
+- Leaving a typing panel, changing the cursor with a click, pausing or disconnecting discards late paste and dictation results. Opening fullscreen also stops the microphone and releases held controls underneath.
+
+### Deck, apps and multiple displays
+
+- Link Deck pages to Mac apps and enable **Follow active app** in Deck settings. Pin a page to keep it in view. New starter pages cover Keynote and VS Code, including support for current and older Keynote app IDs.
+- Following pauses in the background and when control is paused. It also recovers if another device removes the page you were editing.
+- Dense pages adjust spacing and columns to keep buttons at least 44 pixels wide on small phones. Other devices keep their layout. Labels have more room, and the file-text icon now appears correctly.
+- Dragging Deck pages and custom keyboard tabs on a touchscreen works reliably. Large Deck edits save faster, and the Mac’s page and button counts update as soon as a save succeeds.
+- **Move windows between displays** by holding an open app in Apps. CmdPalm skips the current display when known, lets you refresh after connecting a monitor and explains when a window can’t move. This uses Accessibility and works without screen mirroring.
+
+### Phone layout and media
+
+- New Home Screen shortcuts use a short version of the Mac’s name so you can tell your Macs apart.
+- Landscape navigation keeps Settings and **Release all** within reach, with two columns of tabs on short screens. The selected tab is clearer in portrait, and releasing keys no longer covers the next control with a banner.
+- Settings keeps the selected controls in view above the keyboard and gives the Mac name and response time more room. Updating from 1.1.0 preserves newer settings on the Mac when phone preferences haven’t changed.
+- Media places playback and volume beside the other controls in landscape. Brightness and backlight buttons are easier to reach on short portrait screens. The volume slider shows a percentage and keeps your last adjustment through slow replies.
+- Pending volume changes no longer undo Mute or carry over when volume control becomes unavailable. Held volume buttons stop repeating when the slider appears.
+
+### Faster connections and more reliable input
+
+- Trackpad opens sooner. The phone loads editors only when needed, requests Mac icons as they come into view and refreshes app lists when you return. The Mac compresses phone files and reuses cached copies more reliably.
+- Touch indicators update once per frame without delaying input. Live typing processes the changed part of a draft, and reopening Settings no longer leaves extra network listeners running.
+- Live video and HD text start connecting sooner. Refreshing the display list no longer releases held keys or causes extra vibrations. Stopped captures discard pending frame requests.
+- Buffered video cannot re-enable clicks during an interruption, and a late connection check cannot restart an expired viewing session.
+- When the Mac restarts sharing, the phone immediately begins reconnecting and resets its response time reading. During slowdowns, Trackpad combines recent motion and drops stale movement to avoid jumps when the connection recovers.
+- Interrupted touches release mouse buttons, keys and media controls without leaving modifiers active.
+
+### Mac app and access settings
+
+- By default, enabling **Allow pairing with a PIN**, **Allow devices to ask to pair** or **Accept connections through a proxy on this Mac** requires the Mac’s own mouse, trackpad or keyboard. Paired devices can enable these options if you’ve turned on **Let paired devices approve requests**.
+- Long lists of devices and pairing requests scroll inside the menu bar panel, keeping Pause, Settings and Quit in reach.
+- The download is smaller. CmdPalm now uses one cryptography library, removes debug information and build-machine folder names from the shipped app, and lists repeated license texts only once. This release also updates dependencies and reduces copying of the Mac’s configuration.
 
 ## [1.1.0] - 2026-11-27
 
@@ -920,7 +906,7 @@ The first release.
   device, so they survive a cleared browser, and you can copy them from
   another device.
 
-[Unreleased]: https://github.com/rahatsagor/CmdPalm/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/rahatsagor/CmdPalm/compare/v1.2.0...HEAD
 [0.7.0]: https://github.com/rahatsagor/CmdPalm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rahatsagor/CmdPalm/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/rahatsagor/CmdPalm/compare/v0.5.1...v0.5.2
@@ -937,3 +923,4 @@ The first release.
 [0.8.1]: https://github.com/rahatsagor/CmdPalm/compare/v0.8.0...v0.8.1
 [1.0.0]: https://github.com/rahatsagor/CmdPalm/compare/v0.8.1...v1.0.0
 [1.1.0]: https://github.com/rahatsagor/CmdPalm/compare/v1.0.0...v1.1.0
+[1.2.0]: https://github.com/rahatsagor/CmdPalm/compare/v1.1.0...v1.2.0
