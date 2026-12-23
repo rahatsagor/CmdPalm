@@ -16,7 +16,7 @@ import { activateScreen, cancelAccessRequest, deactivateScreen, focusDisplay, pl
 import { settings } from '@/lib/settings'
 import KeyboardView from './KeyboardView.vue'
 
-const props = defineProps<{ floating?: boolean; pinned?: boolean }>()
+const props = defineProps<{ floating?: boolean; pinned?: boolean; draft?: { text: string } }>()
 const emit = defineEmits<{ 'update:pinned': [pinned: boolean]; expand: [] }>()
 
 const video = ref<HTMLVideoElement>()
@@ -751,7 +751,7 @@ function up(event: PointerEvent) {
       <TrackpadSurface v-if="!floating && settings.displayControls === 'trackpad'" class="min-h-0 min-w-0 flex-1" :edge="!wide || settings.scrollStripSide === 'right'">
         <ScrollRail v-if="settings.scrollStrip !== 'off' && controlsHeight >= 70" />
       </TrackpadSurface>
-      <KeyboardView v-else-if="!floating && settings.displayControls === 'keyboard'" embedded :compact="controlsHeight < 240" class="min-h-0 min-w-0 flex-1" />
+      <KeyboardView v-else-if="!floating && settings.displayControls === 'keyboard'" embedded :draft="draft" :compact="controlsHeight < 240" class="min-h-0 min-w-0 flex-1" />
     </div>
 
     <Sheet v-if="options" title="Display options" @close="options = false">

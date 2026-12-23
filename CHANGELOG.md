@@ -29,6 +29,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Phone client
 
+- Updating from 1.1.0 keeps newer settings saved on the Mac when you haven’t changed them on the phone.
+- Clicking with the trackpad or tapping the Mac picture starts a fresh Live edit, so correcting text won’t erase words at the new cursor position.
+- Display keeps unsent text when you switch tabs, even with the preview pinned. Returning to the keyboard lets you review the draft before sending it.
 - Landscape navigation keeps Settings and Release all within reach. Short phones use two columns of tabs, and the selected section is easier to spot in portrait. Releasing the keys no longer covers the next control with a banner.
 - Media puts playback and volume beside the other controls in landscape. On a short portrait screen, you can reach the brightness and backlight buttons without scrolling. The volume slider shows a percentage.
 - Display now fits the trackpad beside the picture on smaller landscape phones and keeps screen access instructions scrollable in a short preview.

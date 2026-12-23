@@ -13,16 +13,16 @@ import { startVoice, stopVoice, voice, voiceSupported } from '@/lib/voice'
 import HapticSwitch from './HapticSwitch.vue'
 import ModifierStrip from './ModifierStrip.vue'
 
-withDefaults(defineProps<{ autofocus?: boolean; compact?: boolean }>(), { autofocus: false, compact: false })
+const props = withDefaults(defineProps<{ autofocus?: boolean; compact?: boolean; draft?: { text: string } }>(), { autofocus: false, compact: false })
 
 const field = ref<HTMLTextAreaElement>()
-const text = ref('')
+const text = ref(props.draft?.text ?? '')
 /** What the Mac has received from this field in live mode. */
 let sent = ''
 let composing: false | 'active' | 'interrupted' = false
 
 const canType = computed(() => state.status === 'connected' && !state.paused && state.features.permission && !viewerFullscreen.value)
-const reviewDraft = ref(false)
+const reviewDraft = ref(settings.liveTyping && !!text.value)
 const live = computed(() => settings.liveTyping && !reviewDraft.value)
 // Long sessions would make every diff slower and Delete key bursts larger.
 const MAX_LIVE = 2000
@@ -157,7 +157,16 @@ function cancelPending() {
   }
 }
 onDeactivated(cancelPending)
-onBeforeUnmount(cancelPending)
+onBeforeUnmount(() => {
+  cancelPending()
+  if (!props.draft) return
+  // The embedded keyboard unmounts even when the preview stays pinned.
+  // Preserve an unfinished IME word without committing it to the Mac.
+  if (composing && field.value) text.value = field.value.value
+  composing = false
+  forgetCaret()
+  props.draft.text = text.value
+})
 watch(caretRevision, () => {
   cancelPending()
   forgetCaret()

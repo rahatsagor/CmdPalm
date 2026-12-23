@@ -27,6 +27,8 @@ const views = { trackpad: TrackpadView, keyboard: KeyboardView, deck: DeckView, 
 
 const showSettings = ref(false)
 const pinnedDisplay = ref(false)
+// Keep the unsent Display text across tab changes, scoped to this connection's shell.
+const displayDraft = ref({ text: '' })
 
 /** Reconnecting for long enough that the Mac is probably asleep or off. */
 const LOST_AFTER_MS = 6000
@@ -63,7 +65,12 @@ const view = computed(() => {
   if ((state.status === 'connecting' || state.status === 'reconnecting') && token.get() && !state.denied) return 'splash'
   return 'connect'
 })
-watch(view, (page) => { if (page !== 'shell') pinnedDisplay.value = false })
+watch(view, (page) => {
+  if (page !== 'shell') {
+    pinnedDisplay.value = false
+    displayDraft.value = { text: '' }
+  }
+})
 
 const prefersLight = matchMedia('(prefers-color-scheme: light)')
 const systemLight = ref(prefersLight.matches)
@@ -96,6 +103,7 @@ onMounted(() => {
             <DisplayView
               v-if="settings.tab === 'display' || pinnedDisplay"
               v-model:pinned="pinnedDisplay"
+              :draft="displayDraft"
               :floating="settings.tab !== 'display'"
               @expand="selectTab('display')"
             />

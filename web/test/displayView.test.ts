@@ -856,3 +856,41 @@ it('starts a fresh live edit after clicking the Mac picture with the embedded ke
   await field.setValue('next')
   expect(lastSocket().sent.at(-1)).toMatchObject({ t: 'edit', delete: 0, insert: 'next' })
 })
+
+it.each([false, true])('preserves an unsent Display draft across tabs with pinning set to %s', async (pinned) => {
+  const { settings } = await import('../src/lib/settings')
+  const { default: App } = await import('../src/App.vue')
+  await import('../src/views/DisplayView.vue')
+  settings.tab = 'display'
+  settings.displayId = 'primary'
+  settings.displayControls = 'keyboard'
+  settings.keyboard = 'phone'
+  settings.liveTyping = false
+  vi.spyOn(connection, 'connect').mockImplementation(() => {})
+  wrapper = mount(App, { attachTo: document.querySelector('#mount')!, global: { stubs: { ConnectView: true } } })
+  await flushPromises()
+  if (pinned) {
+    viewing.screen.displays = [{ id: 'primary', name: 'Test display', width: 1920, height: 1080, main: true }]
+    await viewing.startViewing()
+    viewing.screen.status = 'live'
+    await nextTick()
+    await wrapper.get('button[aria-label="Keep preview on other tabs"]').trigger('click')
+  }
+  await wrapper.get('textarea').setValue('unsent')
+  expect(wrapper.get('textarea').element.value).toBe('unsent')
+  settings.tab = 'trackpad'
+  await flushPromises()
+  settings.liveTyping = true
+  settings.tab = 'display'
+  await flushPromises()
+  expect(wrapper.get('textarea').element.value).toBe('unsent')
+  expect(wrapper.text()).toContain('Live paused')
+  expect(lastSocket().sent.filter(m => m.t === 'edit' || m.t === 'text')).toEqual([])
+
+  // The draft is private to this shell, even if the next client also opens Display.
+  connection.disconnect(true)
+  await flushPromises()
+  connection.state.status = 'connected'
+  await flushPromises()
+  expect(wrapper.get('textarea').element.value).toBe('')
+})

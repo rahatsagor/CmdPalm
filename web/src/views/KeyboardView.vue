@@ -16,7 +16,7 @@ import { haptic } from '@/lib/haptics'
 import { layout } from '@/lib/layout'
 import { settings } from '@/lib/settings'
 
-const props = withDefaults(defineProps<{ embedded?: boolean; compact?: boolean }>(), { embedded: false, compact: false })
+const props = withDefaults(defineProps<{ embedded?: boolean; compact?: boolean; draft?: { text: string } }>(), { embedded: false, compact: false })
 
 const root = ref<HTMLElement>()
 const size = ref({ width: 0, height: 0 })
@@ -215,7 +215,7 @@ const customLayout = computed(() => {
         <TrackpadSurface v-if="!props.embedded" class="mb-2 min-h-0 flex-1">
           <ScrollRail v-if="settings.scrollStrip !== 'off'" />
         </TrackpadSurface>
-        <Composer :compact="settings.simpleTyping || (props.embedded && props.compact)" />
+        <Composer :draft="props.draft" :compact="settings.simpleTyping || (props.embedded && props.compact)" />
       </div>
     </div>
 
