@@ -93,11 +93,17 @@ function fnv1a(text: string): number {
 }
 
 const starterActions = defaultSettings().quickActions
-function signature(payload: SyncedSettings) {
+function signature(payload: SyncedSettings, legacy = false) {
   // An upgrade alone must not look like a local edit and overwrite newer Mac settings.
   const { fullscreenTouch, ...withActions } = payload.settings
   const { showQuickActions, quickActions, ...previous } = withActions
-  const prefs = !showQuickActions && equalJson(quickActions, starterActions) ? previous : withActions
+  const prefs: Partial<SyncedPrefs> = !showQuickActions && equalJson(quickActions, starterActions) ? previous : withActions
+  if (legacy) {
+    // 1.1.0 signed the same preferences before these options existed.
+    delete prefs.displayTapToClick
+    delete prefs.simpleTyping
+    delete prefs.deckFollowApp
+  }
   // The built-in keyboards get fresh random ids until first edited.
   return fnv1a(JSON.stringify(fullscreenTouch ? prefs : { ...prefs, fullscreenTouch }) + JSON.stringify(
     payload.keyboards.map((board) => ({ ...board, id: undefined, keys: board.keys.map((key) => ({ ...key, id: undefined })) })),
@@ -123,7 +129,14 @@ let retryDelay = SAVE_DELAY_MS
 function loadMeta(): Meta {
   try {
     const stored = JSON.parse(localStorage.getItem(META_KEY) ?? 'null') as unknown
-    if (isRecord(stored) && isTime(stored.updatedAt) && typeof stored.hash === 'number') return { updatedAt: stored.updatedAt, hash: stored.hash }
+    if (isRecord(stored) && isTime(stored.updatedAt) && typeof stored.hash === 'number') {
+      const payload = buildPayload()
+      const { displayTapToClick, simpleTyping, deckFollowApp } = payload.settings
+      // Preserve the original edit time only if the old client signed these
+      // exact settings and none of the added preferences was changed locally.
+      const upgraded = !displayTapToClick && !simpleTyping && !deckFollowApp && stored.hash === signature(payload, true)
+      return { updatedAt: stored.updatedAt, hash: upgraded ? signature(payload) : stored.hash }
+    }
   } catch {
     // Unreadable: start over as if never customized.
   }

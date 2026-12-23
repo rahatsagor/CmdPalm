@@ -438,3 +438,29 @@ it.each(['settings', 'busy'] as const)('retries a settings backup after a %s fai
   expect(saves(socket)).toHaveLength(2)
   expect(saves(socket)[1]).toEqual(first)
 })
+
+async function loadLegacySettings(changes: Partial<typeof prefs.settings> = {}) {
+  // Hash recorded by 538732d with the dark theme and otherwise default settings.
+  localStorage.setItem('cmdpalm.settings', JSON.stringify({ theme: 'dark', ...changes }))
+  localStorage.setItem('cmdpalm.settingsSync', JSON.stringify({ updatedAt: NOW - 5000, hash: 1483635571 }))
+  await load()
+}
+
+it('accepts newer Mac settings after upgrading an unchanged 1.1.0 client', async () => {
+  await loadLegacySettings()
+  expect(prefs.settings.theme).toBe('dark')
+  const socket = connect({
+    settings: { settings: { version: 1, settings: { theme: 'light' }, keyboards: [] }, updatedAt: NOW - 2000 },
+  })
+  await settle()
+  expect(saves(socket)).toHaveLength(0)
+  expect(prefs.settings.theme).toBe('light')
+})
+
+it.each(['displayTapToClick', 'simpleTyping', 'deckFollowApp'] as const)('keeps an unsynced change to %s during upgrade', async (key) => {
+  await loadLegacySettings({ [key]: true })
+  const socket = connect({
+    settings: { settings: { version: 1, settings: { theme: 'light' }, keyboards: [] }, updatedAt: NOW - 2000 },
+  })
+  expect(saves(socket)).toMatchObject([{ updatedAt: NOW, settings: { settings: { [key]: true } } }])
+})
