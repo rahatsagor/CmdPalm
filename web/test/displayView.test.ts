@@ -832,3 +832,27 @@ describe('fullscreen display accessibility', () => {
     expect((trackpad.element as HTMLElement).style.marginRight).toBe('')
   })
 })
+
+it('starts a fresh live edit after clicking the Mac picture with the embedded keyboard open', async () => {
+  const { settings } = await import('../src/lib/settings')
+  settings.displayControls = 'keyboard'
+  settings.keyboard = 'phone'
+  settings.displayTapToClick = true
+  settings.liveTyping = true
+  const { view } = await mountViewer()
+  const video = view.get('video')
+  const preview = video.element.parentElement!
+  Object.defineProperties(video.element, { videoWidth: { value: 200 }, videoHeight: { value: 100 } })
+  vi.spyOn(preview, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 200, 200))
+  vi.spyOn(preview, 'setPointerCapture').mockImplementation(() => {})
+  await video.trigger('loadedmetadata')
+  const field = view.get('textarea')
+  await field.setValue('hello')
+  for (const type of ['pointerdown', 'pointerup']) {
+    preview.dispatchEvent(new PointerEvent(type, { button: 0, clientX: 60, clientY: 95, pointerId: 1 }))
+  }
+  await nextTick()
+  expect(lastSocket().sent.at(-1)).toMatchObject({ t: 'displayTap' })
+  await field.setValue('next')
+  expect(lastSocket().sent.at(-1)).toMatchObject({ t: 'edit', delete: 0, insert: 'next' })
+})

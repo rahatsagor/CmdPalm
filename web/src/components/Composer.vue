@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLeft, Delete, Eraser, Mic, Send, Square } from '@lucide/vue'
 import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
-import { state } from '@/lib/connection'
+import { caretRevision, state } from '@/lib/connection'
 import { viewerFullscreen } from '@/lib/display'
 import { haptic, holdPointer, keyHaptic } from '@/lib/haptics'
 import { onPageHidden, useHeldPointers } from '@/lib/heldPointers'
@@ -158,6 +158,10 @@ function cancelPending() {
 }
 onDeactivated(cancelPending)
 onBeforeUnmount(cancelPending)
+watch(caretRevision, () => {
+  cancelPending()
+  forgetCaret()
+}, { flush: 'sync' })
 onPageHidden(() => {
   cancelPending()
   if (document.visibilityState === 'hidden') forgetCaret()

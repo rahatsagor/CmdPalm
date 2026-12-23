@@ -356,7 +356,7 @@ describe('controls used without touch', () => {
     expect(socket.sent.filter((m) => m.t === 'text')).toEqual([{ t: 'text', text: 'q', mode: 'paste' }])
   })
 
-  it.each(['leave', 'pause', 'disconnect'])('drops a pending clipboard read after %s', async (reason) => {
+  it.each(['leave', 'pause', 'disconnect', 'click'])('drops a pending clipboard read after %s', async (reason) => {
     const socket = connect()
     let finish!: (text: string) => void
     const readText = () => new Promise<string>(resolve => { finish = resolve })
@@ -366,6 +366,7 @@ describe('controls used without touch', () => {
     await view.get('[aria-label="Paste the phone clipboard on the Mac"]').trigger('click')
     if (reason === 'leave') view.unmount()
     else if (reason === 'pause') socket.receive({ t: 'paused', paused: true })
+    else if (reason === 'click') conn.send({ t: 'button', op: 'click', button: 'left' })
     else socket.drop()
     await Promise.resolve()
     if (reason === 'pause') socket.receive({ t: 'paused', paused: false })
@@ -397,4 +398,40 @@ describe('forgetting a Mac', () => {
     expect(conn.state.apps).toEqual([])
     expect(conn.state.appsLoaded).toBe(false)
   })
+})
+
+it('starts a fresh live edit after clicking the trackpad in the typing panel', async () => {
+  const socket = connect()
+  const { default: TrackpadView } = await import('../src/views/TrackpadView.vue')
+  const { settings } = await import('../src/lib/settings')
+  settings.tapAndDrag = false
+  settings.liveTyping = true
+  const view = mount(TrackpadView, { attachTo: document.body })
+  await view.get('[aria-label="Type on the Mac"]').trigger('click')
+  const field = view.get('textarea')
+  await field.setValue('hello')
+  const pad = view.get('.trackpad')
+  pad.element.setPointerCapture = () => {}
+  for (const event of ['pointerdown', 'pointerup']) {
+    await pad.trigger(event, { pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50 })
+  }
+  expect(socket.sent.at(-1)).toMatchObject({ t: 'button', op: 'click' })
+  expect(field.element.value).toBe('')
+  await field.setValue('next')
+  expect(socket.sent.at(-1)).toMatchObject({ t: 'edit', delete: 0, insert: 'next' })
+})
+
+it('keeps live history while scrolling and resets it when a drag starts', async () => {
+  connect()
+  const { default: Composer } = await import('../src/components/Composer.vue')
+  const view = mount(Composer)
+  const field = view.get('textarea')
+  await field.setValue('hello')
+  conn.send({ t: 'displayTouch', id: 1, op: 'scrollStart', x: 0.5, y: 0.5 })
+  conn.send({ t: 'displayTouch', id: 1, op: 'end', x: 0.5, y: 0.6 })
+  await view.vm.$nextTick()
+  expect(field.element.value).toBe('hello')
+  conn.send({ t: 'button', op: 'down', button: 'left' })
+  await view.vm.$nextTick()
+  expect(field.element.value).toBe('')
 })

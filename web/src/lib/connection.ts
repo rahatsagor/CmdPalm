@@ -72,6 +72,8 @@ export const state = reactive({
 })
 
 export const labels = shallowRef(new LabelMap())
+/** A click, drag or gesture action can change where the next live edit lands. */
+export const caretRevision = shallowRef(0)
 
 type Listener = (message: ServerMessage) => void
 const listeners = new Set<Listener>()
@@ -435,6 +437,16 @@ export function send(message: ClientMessage): boolean {
   if (message.t === 'release') pointer.reset()
   else if (message.t !== 'ping' && message.t !== 'hello' && message.t !== 'displayAlive') pointer.flush()
   ws.send(JSON.stringify(message))
+  // Invalidate only after sending. Scrolling, pointer motion and local
+  // preview gestures leave the current typing context intact.
+  if ((message.t === 'button' && message.op !== 'up') ||
+      message.t === 'displayTap' ||
+      (message.t === 'displayTouch' && (message.op === 'dragStart' || message.op === 'rightClick')) ||
+      message.t === 'appAction' ||
+      (message.t === 'action' && message.action.kind !== 'media' && message.action.kind !== 'delay'
+        && !(message.action.kind === 'system' && message.action.name === 'findPointer'))) {
+    caretRevision.value++
+  }
   return true
 }
 
