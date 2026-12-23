@@ -287,6 +287,26 @@ import Testing
 }
 
 @Suite @MainActor struct MenuLayoutTests {
+    @Test func tallMenuBarWindowDoesNotStretchShortContent() {
+        let proposal = CGSize(width: 320, height: 1400)
+        func panel(_ height: CGFloat) -> some View {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 64)
+                MenuSections(limit: 1148) {
+                    Color.clear.frame(height: height)
+                }
+                Color.clear.frame(height: 64)
+            }
+            .frame(width: 320)
+        }
+        // Reuse the window as pairing gives way to a connected device and back.
+        let host = NSHostingController(rootView: panel(410))
+        for height: CGFloat in [410, 96, 506, 96, 1148, 1600, 410] {
+            host.rootView = panel(height)
+            #expect(host.sizeThatFits(in: proposal).height == 128 + min(height, 1148))
+        }
+    }
+
     @Test func menuFitsAShortListAndCapsAnOverflowingList() {
         func height(rows: Int) -> CGFloat {
             let view = MenuSections(limit: 430) {

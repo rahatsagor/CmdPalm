@@ -219,6 +219,9 @@ struct MenuSections<Content: View>: View {
             ScrollView { content }.frame(height: limit)
         }
         .frame(maxHeight: limit)
+        // MenuBarExtra offers the whole screen height. Ask the capped
+        // container for its ideal height so short sections stay compact.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
