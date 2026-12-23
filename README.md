@@ -84,8 +84,9 @@ Screen mirroring, trackpad, keyboard, shortcut deck and voice typing, together i
 <a href="https://cmdpalm.app/guides/mac-screen-on-phone/"><img src="docs/media/display.webp" width="800" alt="A portrait phone mirrors the Mac display, moves the same pointer, and types the same words on both screens" /></a>
 
 **Screen mirroring** puts a selected Mac display on your phone, with a trackpad
-or keyboard beneath the live preview. Choose View or fullscreen for more space,
-pinch to zoom, pan, and bring the pointer onto the selected display. Automatic,
+or keyboard beneath the live preview. Choose **View** to hide those controls.
+In fullscreen, touch controls the Mac by default. Switch to **View only**
+to zoom and pan locally. Automatic,
 Save battery and Sharper text tune the stream; **HD text · lossless** preserves
 picture detail up to 4K and updates changed areas up to four times per second.
 
@@ -160,6 +161,10 @@ even on shaky Wi-Fi, and you can hold several keys at once for any
 combination. Sideways keyboard fills an upright phone with the full Mac
 keyboard.
 In **Type**, use **Live** to type as you go or turn it off to review a draft.
+Enable **Settings → Keyboard → Simple typing layout** for more trackpad space.
+Changing tabs, clicking on Trackpad or tapping the Mac picture starts a fresh
+edit, so corrections stay at the new cursor position. Display keeps unsent
+drafts across tabs, even with the preview pinned.
 If the connection drops, unsent edits stay in the open panel for review.
 Send or clear the draft to resume Live.
 
@@ -206,8 +211,10 @@ running the next step; a failed Shortcut stops the sequence.
 #### Apps and media
 Launch, switch, hide and quit apps with their real icons, including apps on
 an external drive. Touch and hold an open app to move its front window to
-another display. Play, pause and skip, and set the volume, display
-brightness and keyboard backlight.
+another display using **Move window to display**. This requires Accessibility
+and an extended desktop. Screen mirroring can stay off. Play, pause and
+skip, or adjust volume, display brightness and keyboard backlight. The volume
+slider shows a percentage and cancels pending adjustments when you mute.
 
 </td>
 <td valign="top">
@@ -370,6 +377,7 @@ copy you intentionally downloaded from the official releases.
 
 ## Get started in a minute
 
+See [what changed in 1.2.0 and 1.2.1](https://cmdpalm.app/docs/whats-new/).
 The [CmdPalm docs](https://cmdpalm.app/docs/) explain every screen, setting
 and button in detail, from [getting started](https://cmdpalm.app/docs/getting-started/)
 to the [encrypted connection](https://cmdpalm.app/docs/encrypted-connection/)
@@ -388,6 +396,16 @@ and [troubleshooting](https://cmdpalm.app/docs/troubleshooting/).
      Set it up from **Settings → Phone Setup → Encrypted Connection** on the
      Mac, then install CmdPalm from Chrome's menu. Without it, Chrome can add
      a shortcut that opens in a browser tab.
+
+New Home Screen shortcuts use a short version of the Mac’s name. To add a
+second phone, choose **Pair Another** in the Mac menu. Choose **Hide QR Code**
+to return to the device list.
+
+By default, use the Mac’s own mouse, trackpad or keyboard to enable PIN
+pairing, pairing requests or proxy access. **Settings → Devices → Let paired
+devices approve requests** also lets paired controllers enable those options.
+Read the [access settings](https://cmdpalm.app/docs/settings-and-devices/#approve-changes-on-the-mac)
+before allowing remote approval.
 
 > [!TIP]
 > If scanning the QR code on an Android phone doesn't open CmdPalm, set
@@ -448,6 +466,17 @@ move focus through the phone UI. To send Tab to the Mac, open the on-screen
 **Keyboard → Mac** layout and tap **Tab**. Use its **Shift** key to send Shift+Tab.
 
 ## Troubleshooting
+
+<details>
+<summary><strong>The Mac menu is too tall or goes blank when my phone connects</strong></summary>
+<br />
+
+Update to **1.2.1** or later. The pairing panel fits its contents and the
+device row, Settings and Quit stay visible when a phone connects. Long lists
+of devices and requests scroll inside the menu. If you cannot reach Settings,
+[download the latest version](https://cmdpalm.app/download/).
+
+</details>
 
 <details>
 <summary><strong>The phone can't reach the Mac</strong></summary>
