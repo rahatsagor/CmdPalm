@@ -241,7 +241,7 @@ extension RemovalIssue {
     var message: String {
         switch self {
         case .notSaved: "Access is blocked for now, but it could come back when CmdPalm reopens. Keep CmdPalm open and make sure this Mac has free disk space. CmdPalm keeps trying to save the change."
-        case .filesLeft: "Removed devices can’t reconnect, but some of their data is still on this Mac. Check that you can change the CmdPalm folder in Library → Application Support. CmdPalm keeps trying to delete it."
+        case .filesLeft: "Removed devices can’t reconnect, but some files kept for them couldn’t be deleted. Before you quit CmdPalm, make sure you can change its folder in Library → Application Support, or old settings could return if a device pairs again. CmdPalm keeps trying."
         }
     }
 }

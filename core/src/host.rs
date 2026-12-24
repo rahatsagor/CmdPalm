@@ -103,8 +103,8 @@ pub(crate) struct Shared {
     pub settings: Mutex<DeviceSettings>,
     /// Disk writes serialize independently of the settings read lock.
     settings_write: Mutex<()>,
-    /// Files of removed devices that couldn't be deleted yet. Changed only
-    /// while holding `settings_write`.
+    /// Files of removed devices that couldn't be deleted yet, on this launch
+    /// or an earlier one. Changed only while holding `settings_write`.
     leftovers: Mutex<HashSet<PathBuf>>,
     /// What the Mac was last told about unfinished removals.
     removal_issue: Mutex<Option<RemovalIssue>>,
@@ -136,7 +136,11 @@ impl Shared {
         // A device list that couldn't be read must not take every device's
         // settings with it, on this launch or a later one. Pairing a device
         // again brings its settings back.
-        let stale = trust.keep_settings(settings.ids()).map(|keep| settings.retain(&keep)).unwrap_or_default();
+        let mut stale = settings.take_discarded();
+        stale.extend(trust.quarantined_file().filter(|path| store::discarded(path)));
+        if let Some(keep) = trust.keep_settings(settings.ids()) {
+            stale.extend(settings.retain(&keep));
+        }
         let leftovers = stale.into_iter().filter(|path| !delete(path)).collect();
         let deck = dir.as_ref().and_then(|d| load_deck(&d.join("deck.json"))).unwrap_or_default();
         engine.interrupts().set_shell_enabled(config.allow_shell);
@@ -235,7 +239,7 @@ impl Shared {
         if let Some(save) = pending {
             let revision = save.revision();
             if save.write(&self.trust_written) {
-                self.state().trust.save_succeeded(revision);
+                self.state().trust.save_succeeded(save);
             } else {
                 // Housekeeping tries again, so a device paired while the disk
                 // was full isn't forgotten when CmdPalm next opens, and one
@@ -444,7 +448,7 @@ impl Shared {
 }
 
 fn delete(path: &Path) -> bool {
-    store::remove(path).inspect_err(|err| tracing::error!(%err, "could not delete a removed device's file")).is_ok()
+    store::discard(path).inspect_err(|err| tracing::error!(%err, "could not delete a removed device's file")).is_ok()
 }
 
 fn data_dir(config: &HostConfig) -> Option<PathBuf> {

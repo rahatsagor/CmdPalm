@@ -44,6 +44,8 @@ pub enum SettingsError {
 pub struct DeviceSettings {
     dir: Option<PathBuf>,
     devices: HashMap<String, SavedSettings>,
+    /// Files of removed devices that an earlier launch couldn't delete.
+    discarded: Vec<PathBuf>,
 }
 
 pub(crate) struct SettingsSave {
@@ -72,11 +74,16 @@ impl SettingsSave {
 impl DeviceSettings {
     pub fn load(dir: Option<PathBuf>) -> Self {
         let mut devices = HashMap::new();
+        let mut discarded = Vec::new();
         if let Some(entries) = dir.as_ref().and_then(|dir| fs::read_dir(dir).ok()) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().is_some_and(|e| e == "json")
-                    && let Some(file) = store::load::<SettingsFile>(&path)
+                if path.extension().is_none_or(|e| e != "json") {
+                    continue;
+                }
+                if store::discarded(&path) {
+                    discarded.push(path);
+                } else if let Some(file) = store::load::<SettingsFile>(&path)
                     && file.version == 1
                     && path == file_path(dir.as_ref().unwrap(), &file.id)
                 {
@@ -84,7 +91,7 @@ impl DeviceSettings {
                 }
             }
         }
-        Self { dir, devices }
+        Self { dir, devices, discarded }
     }
 
     pub fn get(&self, id: &str) -> Option<&SavedSettings> {
@@ -127,6 +134,11 @@ impl DeviceSettings {
 
     pub(crate) fn ids(&self) -> Vec<String> {
         self.devices.keys().cloned().collect()
+    }
+
+    /// The files an earlier launch couldn't delete, to try again.
+    pub fn take_discarded(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.discarded)
     }
 
     /// Forget settings of devices that are no longer paired. Returns the

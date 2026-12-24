@@ -1,7 +1,7 @@
 //! Small JSON files in the app's data directory, written atomically.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -90,6 +90,36 @@ pub fn remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// What [`discard`] leaves in a file it can't delete. No saved JSON, nor a
+/// damaged copy of any, starts like this.
+const DISCARDED: &[u8] = b"deleted by CmdPalm\n";
+
+/// Delete a file for good. When its folder doesn't allow that, erase what is
+/// in it, so that a later launch can tell it from one to keep and finish the
+/// job. Returns an error for as long as the file is there.
+pub fn discard(path: &Path) -> std::io::Result<()> {
+    remove(path).inspect_err(|_| {
+        if !discarded(path)
+            && let Err(err) = erase(path)
+        {
+            tracing::error!(%err, "could not erase a file that can't be deleted");
+        }
+    })
+}
+
+/// Whether the file at `path` is one [`discard`] couldn't delete.
+pub fn discarded(path: &Path) -> bool {
+    let mut start = [0; DISCARDED.len()];
+    fs::File::open(path).and_then(|mut file| file.read_exact(&mut start)).is_ok() && start == DISCARDED
+}
+
+fn erase(path: &Path) -> std::io::Result<()> {
+    let mut file = fs::OpenOptions::new().write(true).open(path)?;
+    file.write_all(DISCARDED)?;
+    file.set_len(DISCARDED.len() as u64)?;
+    file.sync_all()
+}
+
 /// A temporary name no other concurrent save uses, so two writers can never
 /// interleave bytes in the same file before renaming it into place.
 fn temp_path(path: &Path) -> PathBuf {
@@ -114,6 +144,29 @@ fn open_private(path: &Path) -> std::io::Result<fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_deleted_is_erased() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let lock = |locked| {
+            let mode = if locked { 0o500 } else { 0o700 };
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for contents in ["", "short", "{\"longer\": \"than what replaces it\"}"] {
+            let path = dir.path().join("value.json");
+            fs::write(&path, contents).unwrap();
+            assert!(!discarded(&path));
+            lock(true);
+            assert!(discard(&path).is_err());
+            assert!(discard(&path).is_err(), "still there");
+            assert!(discarded(&path));
+            assert_eq!(fs::read(&path).unwrap(), DISCARDED);
+            lock(false);
+            discard(&path).unwrap();
+            assert!(!path.exists() && !discarded(&path));
+        }
+    }
 
     #[test]
     fn round_trips_and_quarantines_corrupt_files() {

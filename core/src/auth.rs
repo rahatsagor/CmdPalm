@@ -74,12 +74,12 @@ pub struct TrustStore {
     /// file is written later, by whoever made the change, once it is released.
     revision: u64,
     taken: u64,
-    /// The newest revision known to be on disk.
+    /// The newest revision known to be on disk, and the devices in it. None
+    /// when the file couldn't be read, so it may name any device.
     saved: u64,
-    /// The last revision that took access away from a device.
-    revoked: u64,
-    /// Such a revision couldn't be written, so the file still grants it.
-    revocation_failed: bool,
+    on_disk: Option<Vec<StoredDevice>>,
+    /// The newest revision that couldn't be written.
+    failed: u64,
     /// False when the file was there but couldn't be read or parsed.
     intact: bool,
     /// Devices that may have been on a list that was damaged and set aside.
@@ -99,7 +99,7 @@ impl TrustSave {
     /// Writes the copy unless a newer one was written first; `written` holds
     /// the revision written last and keeps writers one at a time. Returns
     /// false when the write failed.
-    pub fn write(self, written: &Mutex<u64>) -> bool {
+    pub fn write(&self, written: &Mutex<u64>) -> bool {
         let mut last = written.lock().unwrap_or_else(|p| p.into_inner());
         if self.revision <= *last {
             return true;
@@ -166,17 +166,8 @@ impl TrustStore {
             Some(Loaded::Unusable) => (Vec::new(), Vec::new(), false),
             Some(Loaded::Missing) | None => (Vec::new(), Vec::new(), true),
         };
-        Self {
-            path,
-            devices,
-            revision: 0,
-            taken: 0,
-            saved: 0,
-            revoked: 0,
-            revocation_failed: false,
-            intact,
-            unconfirmed,
-        }
+        let on_disk = intact.then(|| devices.clone());
+        Self { path, devices, revision: 0, taken: 0, saved: 0, on_disk, failed: 0, intact, unconfirmed }
     }
 
     /// Whether the saved list loaded, or there was none yet. An empty list
@@ -193,25 +184,21 @@ impl TrustStore {
         }
         // The first launch after a damaged list was set aside finds no list.
         // Any device with settings may have been on the damaged one.
-        if self.path.as_deref().is_some_and(|path| !path.exists() && store::quarantined(path).exists()) {
+        let damaged = self.quarantined_file().filter(|file| file.exists() && !store::discarded(file));
+        if damaged.is_some() && self.path.as_deref().is_some_and(|path| !path.exists()) {
             self.unconfirmed = saved;
         }
         Some(self.devices.iter().map(|d| &d.device.id).chain(&self.unconfirmed).cloned().collect())
     }
 
     /// Where a damaged list is set aside, whether or not there is one. Look
-    /// only after the state lock is released.
+    /// only when the state lock isn't held.
     pub fn quarantined_file(&self) -> Option<PathBuf> {
         self.path.as_deref().map(store::quarantined)
     }
 
     fn save(&mut self) {
         self.revision += 1;
-    }
-
-    fn save_revocation(&mut self) {
-        self.save();
-        self.revoked = self.revision;
     }
 
     /// The changes made since the last call, to write with [`TrustSave::write`].
@@ -233,19 +220,29 @@ impl TrustStore {
         if self.taken == revision {
             self.taken = revision.saturating_sub(1);
         }
-        self.revocation_failed |= self.saved < self.revoked;
+        self.failed = self.failed.max(revision);
     }
 
-    /// `revision`, or a newer one, was written.
-    pub fn save_succeeded(&mut self, revision: u64) {
-        self.saved = self.saved.max(revision);
-        self.revocation_failed &= self.saved < self.revoked;
+    /// `save`, or a newer one, was written.
+    pub fn save_succeeded(&mut self, save: TrustSave) {
+        if save.revision > self.saved {
+            self.saved = save.revision;
+            self.on_disk = Some(save.file.devices);
+        }
     }
 
     /// Whether access taken away in memory would come back after a restart,
-    /// because writing the change failed.
+    /// because the list couldn't be written: a removed or replaced pairing,
+    /// or screen mirroring that was turned off.
     pub fn revocation_failed(&self) -> bool {
-        self.revocation_failed
+        let granted = |old: &StoredDevice| {
+            self.devices.iter().any(|now| {
+                now.device.id == old.device.id
+                    && now.token_hash == old.token_hash
+                    && (now.device.display_allowed || !old.device.display_allowed)
+            })
+        };
+        self.failed > self.saved && self.on_disk.as_ref().is_none_or(|list| !list.iter().all(granted))
     }
 
     /// Whether some change hasn't been handed out to be written yet.
@@ -325,7 +322,7 @@ impl TrustStore {
         self.devices.retain(|d| d.device.id != id);
         let removed = self.devices.len() != before;
         if removed {
-            self.save_revocation();
+            self.save();
         }
         removed
     }
@@ -340,11 +337,7 @@ impl TrustStore {
             return false;
         }
         device.device.display_allowed = allowed;
-        if allowed {
-            self.save();
-        } else {
-            self.save_revocation();
-        }
+        self.save();
         true
     }
 
@@ -362,7 +355,7 @@ impl TrustStore {
         self.unconfirmed.clear();
         // Explicitly forgetting every device also resets an unusable list.
         self.intact = true;
-        self.save_revocation();
+        self.save();
     }
 
     /// The stored name, including the mark of a name set on the Mac.
@@ -706,18 +699,71 @@ mod tests {
         let mut trust = TrustStore::load(Some(dir.path().join("devices.json")));
         trust.issue(&device("a"), PHONE);
         let removal = save_of(&mut trust, |t| t.remove("a")).revision();
-        let newer = save_of(&mut trust, |t| t.issue(&device("b"), PHONE)).revision();
+        let newer = save_of(&mut trust, |t| t.issue(&device("b"), PHONE));
         trust.save_succeeded(newer);
         trust.save_failed(removal);
         assert!(!trust.revocation_failed());
 
-        let removal = save_of(&mut trust, |t| t.remove("b")).revision();
-        trust.save_failed(removal);
+        let older = save_of(&mut trust, |t| t.rename("b", "Kitchen"));
+        let removal = save_of(&mut trust, |t| t.remove("b"));
+        trust.save_failed(removal.revision());
         assert!(trust.revocation_failed());
-        trust.save_succeeded(newer);
+        trust.save_succeeded(older);
         assert!(trust.revocation_failed(), "that write didn't include it");
         trust.save_succeeded(removal);
         assert!(!trust.revocation_failed());
+    }
+
+    /// Makes `change` to a full list on disk that allows screen mirroring for
+    /// "kept", and reports whether failing to write it leaves access behind.
+    fn leaves_access_behind<T>(change: impl FnOnce(&mut TrustStore) -> T) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let mut trust = TrustStore::load(Some(dir.path().join("devices.json")));
+        trust.issue(&device("kept"), PHONE);
+        trust.set_display_allowed("kept", true);
+        for n in 2..MAX_DEVICES {
+            trust.issue(&device(&n.to_string()), PHONE);
+        }
+        let saved = trust.pending_save().unwrap();
+        trust.save_succeeded(saved);
+        let revision = save_of(&mut trust, change).revision();
+        assert!(!trust.revocation_failed(), "nothing has failed yet");
+        trust.save_failed(revision);
+        trust.revocation_failed()
+    }
+
+    #[test]
+    fn only_changes_that_take_access_away_leave_it_behind_when_unsaved() {
+        assert!(leaves_access_behind(|t| t.remove("kept")));
+        assert!(leaves_access_behind(|t| t.clear()));
+        assert!(leaves_access_behind(|t| t.set_display_allowed("kept", false)));
+        assert!(leaves_access_behind(|t| t.issue(&device("2"), PHONE)), "its old token still works");
+        assert!(
+            leaves_access_behind(|t| {
+                t.issue(&device("new"), PHONE);
+                t.issue(&device("one too many"), PHONE)
+            }),
+            "the oldest device made room"
+        );
+
+        assert!(!leaves_access_behind(|t| t.issue(&device("new"), PHONE)));
+        assert!(!leaves_access_behind(|t| t.rename("kept", "Kitchen")));
+        assert!(!leaves_access_behind(|t| t.set_display_allowed("2", true)));
+        assert!(
+            !leaves_access_behind(|t| {
+                t.issue(&device("new"), PHONE);
+                t.issue(&device("new"), PHONE);
+                t.remove("new")
+            }),
+            "it was never on disk"
+        );
+        assert!(
+            !leaves_access_behind(|t| {
+                t.set_display_allowed("kept", false);
+                t.set_display_allowed("kept", true)
+            }),
+            "allowed again since"
+        );
     }
 
     #[test]

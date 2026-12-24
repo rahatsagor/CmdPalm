@@ -618,6 +618,132 @@ fn everything_kept_after_a_damaged_list_can_be_forgotten_without_pairing_first()
 }
 
 #[test]
+fn pairing_again_warns_when_the_old_access_is_still_saved() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.host.set_display_allowed("phone".into(), true);
+    data.lock("", true);
+    first.pair("phone");
+    assert!(!first.host.trusted_devices()[0].display_allowed);
+    first.host.retry_unsaved();
+    let issue = first.issue();
+    first.host.stop();
+    data.lock("", false);
+    let second = data.launch();
+    let allowed = second.host.trusted_devices()[0].display_allowed;
+    second.host.stop();
+    assert_eq!(issue, Some(RemovalIssue::NotSaved), "mirroring allowed on restart: {allowed}");
+}
+
+#[test]
+fn settings_removed_before_pairing_again_stay_removed_after_a_restart() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.save_settings("phone", 42, 5);
+    data.lock("settings", true);
+    first.host.forget_device("phone".into());
+    assert_eq!(first.issue(), Some(RemovalIssue::FilesLeft));
+    assert!(first.pair("phone").is_null());
+    first.host.stop();
+    data.lock("settings", false);
+    let second = data.launch();
+    let issue = second.issue();
+    let mark = second.pair("phone");
+    second.host.stop();
+    assert!(mark.is_null(), "deleted settings restored: {mark}, warning: {issue:?}");
+}
+
+#[test]
+fn settings_that_cannot_be_deleted_are_erased_and_cleaned_up_later() {
+    // The device list may be damaged by the time CmdPalm opens again.
+    for damage_list in [false, true] {
+        let data = SavedData::empty();
+        let first = data.launch();
+        for (device, mark) in [("phone", 42), ("tablet", 7)] {
+            first.pair(device);
+            first.save_settings(device, mark, 5);
+        }
+        data.lock("settings", true);
+        first.host.forget_device("phone".into());
+        first.host.stop();
+        let kept = |text: &str| {
+            let files = std::fs::read_dir(data.data.join("settings")).unwrap();
+            files.filter(|f| std::fs::read_to_string(f.as_ref().unwrap().path()).unwrap().contains(text)).count()
+        };
+        assert_eq!((kept("42"), kept("7"), data.saved_settings()), (0, 1, 2), "erased, though the file is stuck");
+        if damage_list {
+            std::fs::write(data.data.join("devices.json"), b"{").unwrap();
+        }
+
+        let second = data.launch();
+        assert_eq!(second.issue(), Some(RemovalIssue::FilesLeft), "still stuck, and still says so");
+        data.lock("settings", false);
+        assert!(second.resolves_by_itself());
+        assert_eq!((kept("7"), data.saved_settings()), (1, 1), "only the removed device's file goes");
+        second.host.stop();
+    }
+}
+
+#[test]
+fn settings_saved_after_pairing_again_survive_a_restart() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.save_settings("phone", 1, 5);
+    data.lock("settings", true);
+    first.host.forget_device("phone".into());
+    first.pair("phone");
+    data.lock("settings", false);
+    // Older by the phone's clock than the removed ones, but they're gone.
+    first.save_settings("phone", 2, 4);
+    first.host.stop();
+    let second = data.launch();
+    assert_eq!(second.issue(), None);
+    assert_eq!(second.pair("phone"), 2);
+    second.host.stop();
+}
+
+#[test]
+fn a_discarded_damaged_list_no_longer_protects_settings() {
+    let data = SavedData::damaged();
+    let first = data.launch();
+    data.lock("", true);
+    first.host.forget_all_devices();
+    // This pairing can't be saved, though its settings can.
+    first.pair("phone");
+    first.save_settings("phone", 3, 6);
+    first.host.stop();
+    assert!(data.quarantined());
+
+    let second = data.launch();
+    assert_eq!(second.issue(), Some(RemovalIssue::FilesLeft));
+    assert_eq!(data.saved_settings(), 0, "the damaged list can't have named it");
+    data.lock("", false);
+    assert!(second.resolves_by_itself());
+    assert!(!data.quarantined());
+    assert!(!second.host.has_device_data());
+    second.host.stop();
+}
+
+#[test]
+fn deleting_a_damaged_list_resumes_after_a_restart() {
+    let data = SavedData::damaged();
+    let first = data.launch();
+    data.lock("", true);
+    first.host.forget_all_devices();
+    assert_eq!(first.issue(), Some(RemovalIssue::FilesLeft));
+    first.host.stop();
+    data.lock("", false);
+    let second = data.launch();
+    let issue = second.issue();
+    second.host.retry_unsaved();
+    second.host.stop();
+    assert!(!data.quarantined(), "damaged file still present, warning: {issue:?}");
+}
+
+#[test]
 fn screen_viewing_needs_a_separate_native_grant_and_filters_late_lists() {
     let f = fixture();
     f.host.set_pin_shown(true);
