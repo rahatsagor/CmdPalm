@@ -74,6 +74,12 @@ pub struct TrustStore {
     /// file is written later, by whoever made the change, once it is released.
     revision: u64,
     taken: u64,
+    /// The newest revision known to be on disk.
+    saved: u64,
+    /// The last revision that took access away from a device.
+    revoked: u64,
+    /// Such a revision couldn't be written, so the file still grants it.
+    revocation_failed: bool,
     /// False when the file was there but couldn't be read or parsed.
     intact: bool,
     /// Devices that may have been on a list that was damaged and set aside.
@@ -98,16 +104,19 @@ impl TrustSave {
         if self.revision <= *last {
             return true;
         }
-        match store::save(&self.path, &self.file) {
-            Ok(()) => {
-                *last = self.revision;
-                true
-            }
-            Err(err) => {
-                tracing::error!(%err, "could not save trusted devices");
-                false
+        if let Err(err) = store::save(&self.path, &self.file) {
+            tracing::error!(%err, "could not save trusted devices");
+            if !self.delete_if_empty() {
+                return false;
             }
         }
+        *last = self.revision;
+        true
+    }
+
+    /// No list means no devices, and deleting one needs no free space.
+    fn delete_if_empty(&self) -> bool {
+        self.file.devices.is_empty() && self.file.unconfirmed.is_empty() && store::remove(&self.path).is_ok()
     }
 
     pub fn revision(&self) -> u64 {
@@ -157,7 +166,17 @@ impl TrustStore {
             Some(Loaded::Unusable) => (Vec::new(), Vec::new(), false),
             Some(Loaded::Missing) | None => (Vec::new(), Vec::new(), true),
         };
-        Self { path, devices, revision: 0, taken: 0, intact, unconfirmed }
+        Self {
+            path,
+            devices,
+            revision: 0,
+            taken: 0,
+            saved: 0,
+            revoked: 0,
+            revocation_failed: false,
+            intact,
+            unconfirmed,
+        }
     }
 
     /// Whether the saved list loaded, or there was none yet. An empty list
@@ -174,19 +193,25 @@ impl TrustStore {
         }
         // The first launch after a damaged list was set aside finds no list.
         // Any device with settings may have been on the damaged one.
-        if self.quarantined_file().is_some() && self.path.as_deref().is_some_and(|path| !path.exists()) {
+        if self.path.as_deref().is_some_and(|path| !path.exists() && store::quarantined(path).exists()) {
             self.unconfirmed = saved;
         }
         Some(self.devices.iter().map(|d| &d.device.id).chain(&self.unconfirmed).cloned().collect())
     }
 
-    /// The damaged list that was set aside, if it is still there.
+    /// Where a damaged list is set aside, whether or not there is one. Look
+    /// only after the state lock is released.
     pub fn quarantined_file(&self) -> Option<PathBuf> {
-        self.path.as_deref().map(store::quarantined).filter(|file| file.exists())
+        self.path.as_deref().map(store::quarantined)
     }
 
     fn save(&mut self) {
         self.revision += 1;
+    }
+
+    fn save_revocation(&mut self) {
+        self.save();
+        self.revoked = self.revision;
     }
 
     /// The changes made since the last call, to write with [`TrustSave::write`].
@@ -208,6 +233,19 @@ impl TrustStore {
         if self.taken == revision {
             self.taken = revision.saturating_sub(1);
         }
+        self.revocation_failed |= self.saved < self.revoked;
+    }
+
+    /// `revision`, or a newer one, was written.
+    pub fn save_succeeded(&mut self, revision: u64) {
+        self.saved = self.saved.max(revision);
+        self.revocation_failed &= self.saved < self.revoked;
+    }
+
+    /// Whether access taken away in memory would come back after a restart,
+    /// because writing the change failed.
+    pub fn revocation_failed(&self) -> bool {
+        self.revocation_failed
     }
 
     /// Whether some change hasn't been handed out to be written yet.
@@ -287,7 +325,7 @@ impl TrustStore {
         self.devices.retain(|d| d.device.id != id);
         let removed = self.devices.len() != before;
         if removed {
-            self.save();
+            self.save_revocation();
         }
         removed
     }
@@ -302,7 +340,11 @@ impl TrustStore {
             return false;
         }
         device.device.display_allowed = allowed;
-        self.save();
+        if allowed {
+            self.save();
+        } else {
+            self.save_revocation();
+        }
         true
     }
 
@@ -320,7 +362,7 @@ impl TrustStore {
         self.unconfirmed.clear();
         // Explicitly forgetting every device also resets an unusable list.
         self.intact = true;
-        self.save();
+        self.save_revocation();
     }
 
     /// The stored name, including the mark of a name set on the Mac.
@@ -637,6 +679,45 @@ mod tests {
         trust.save_failed(revision);
         assert!(trust.unsaved());
         assert_eq!(trust.pending_save().map(|s| s.revision()), Some(revision));
+    }
+
+    #[test]
+    fn an_empty_list_that_cannot_be_written_is_deleted_instead() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let mut trust = TrustStore::load(Some(path.clone()));
+        trust.issue(&device("a"), PHONE);
+        let save = trust.pending_save().unwrap();
+        assert!(save.write(&Mutex::new(0)));
+        assert!(!save_of(&mut trust, |t| t.issue(&device("b"), PHONE)).delete_if_empty(), "others are still paired");
+        assert!(path.exists());
+        assert!(save_of(&mut trust, |t| t.clear()).delete_if_empty());
+        assert!(!path.exists());
+    }
+
+    fn save_of<T>(trust: &mut TrustStore, change: impl FnOnce(&mut TrustStore) -> T) -> TrustSave {
+        change(trust);
+        trust.pending_save().unwrap()
+    }
+
+    #[test]
+    fn a_newer_successful_write_settles_an_older_failed_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut trust = TrustStore::load(Some(dir.path().join("devices.json")));
+        trust.issue(&device("a"), PHONE);
+        let removal = save_of(&mut trust, |t| t.remove("a")).revision();
+        let newer = save_of(&mut trust, |t| t.issue(&device("b"), PHONE)).revision();
+        trust.save_succeeded(newer);
+        trust.save_failed(removal);
+        assert!(!trust.revocation_failed());
+
+        let removal = save_of(&mut trust, |t| t.remove("b")).revision();
+        trust.save_failed(removal);
+        assert!(trust.revocation_failed());
+        trust.save_succeeded(newer);
+        assert!(trust.revocation_failed(), "that write didn't include it");
+        trust.save_succeeded(removal);
+        assert!(!trust.revocation_failed());
     }
 
     #[test]

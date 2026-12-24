@@ -44,7 +44,9 @@ Only the latest release receives fixes.
   hash of it, together with the device ID, in
   `~/Library/Application Support/CmdPalm`. Removing a device in
   **Settings → Devices** revokes its token, deletes the phone settings kept
-  for it and disconnects it immediately.
+  for it and disconnects it immediately. If the Mac can't write that to disk,
+  the device stays blocked while CmdPalm runs but could reconnect after it
+  reopens, so CmdPalm shows a warning and keeps retrying until it's saved.
 - **Other websites** can't drive CmdPalm from a browser on your network: the
   server rejects WebSocket connections whose `Origin` doesn't match its own
   address, and answers only requests addressed to names public DNS can't

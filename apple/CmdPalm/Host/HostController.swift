@@ -21,6 +21,8 @@ final class HostController {
     /// Whether anything about devices is kept on this Mac. After the device
     /// list was damaged there can be, with no paired devices to show.
     private(set) var hasDeviceData = false
+    /// Set while a removal couldn't be finished on disk. The core retries.
+    private(set) var removalIssue: RemovalIssue?
     private(set) var deckSummary = DeckSummary(pages: 0, buttons: 0)
     private(set) var approvals: [ApprovalRequest] = [] {
         didSet {
@@ -251,6 +253,10 @@ final class HostController {
         enqueue { host in host.forgetAllDevices() }
     }
 
+    func retryRemovals() {
+        enqueue { host in host.retryUnsaved() }
+    }
+
     func setDisplayAllowed(_ id: String, allowed: Bool) {
         guard !allowed || allowsGrant() else { return }
         enqueue { host in host.setDisplayAllowed(id: id, allowed: allowed) }
@@ -332,6 +338,9 @@ final class HostController {
             refreshPairing()
         case let .notice(message):
             notice = message
+        case let .removalIssueChanged(issue):
+            removalIssue = issue
+            devicesDidChange()
         }
     }
 

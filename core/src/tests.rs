@@ -11,7 +11,8 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::{
-    DeckSummary, DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand, WindowDisplayList,
+    DeckSummary, DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand, RemovalIssue,
+    WindowDisplayList,
 };
 use crate::host::{CoreHost, Shared};
 use crate::input::{DisplayAction, DisplayPoint, EventSink, InputEngine, SharedRecorder, Synth};
@@ -280,9 +281,8 @@ fn an_unreadable_device_list_preserves_tokens_and_refuses_to_overwrite_the_file(
     assert!(f.host.trusted_devices().is_empty());
 }
 
-/// A data folder whose device list is damaged, with saved settings for a
-/// phone (1) and a tablet (2). Each launch opens CmdPalm on it again.
-struct Damaged {
+/// A data folder that outlives CmdPalm. Each launch opens CmdPalm on it again.
+struct SavedData {
     data: std::path::PathBuf,
     _dir: tempfile::TempDir,
 }
@@ -291,21 +291,28 @@ struct Launch {
     f: Fixture,
     shared: Arc<Shared>,
     host: CoreHost,
+    delegate: Arc<MockDelegate>,
     port: u16,
     warned: bool,
 }
 
-impl Damaged {
-    fn new() -> Self {
+impl SavedData {
+    fn empty() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
+        Self { data: dir.path().join("data"), _dir: dir }
+    }
+
+    /// A damaged device list, with settings for a phone (1) and a tablet (2).
+    fn damaged() -> Self {
+        let saved_data = Self::empty();
+        let data = &saved_data.data;
         let mut settings = crate::prefs::DeviceSettings::load(Some(data.join("settings")));
         for (id, mark) in [("phone", 1), ("tablet", 2)] {
             let saved = crate::prefs::SavedSettings { settings: json!({"mark": mark}), updated_at: 5 };
             settings.set(id, saved).unwrap();
         }
         std::fs::write(data.join("devices.json"), br#"{"version":1,"devices":[{"trunc"#).unwrap();
-        Self { data, _dir: dir }
+        saved_data
     }
 
     fn launch(&self) -> Launch {
@@ -324,11 +331,18 @@ impl Damaged {
             .unwrap()
             .iter()
             .any(|e| matches!(e, HostEvent::Notice { message } if message.contains("paired devices")));
-        Launch { f, shared, host, port, warned }
+        Launch { f, shared, host, delegate, port, warned }
     }
 
     fn saved_settings(&self) -> usize {
         std::fs::read_dir(self.data.join("settings")).unwrap().count()
+    }
+
+    /// While locked, nothing directly inside `folder` can be saved or deleted.
+    fn lock(&self, folder: &str, locked: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(if locked { 0o500 } else { 0o700 });
+        std::fs::set_permissions(self.data.join(folder), mode).unwrap();
     }
 
     fn quarantined(&self) -> bool {
@@ -339,18 +353,204 @@ impl Damaged {
 impl Launch {
     /// Pairs `device` and returns the mark in the settings it gets back.
     fn pair(&self, device: &str) -> Value {
+        self.connect_paired(device).1["settings"]["settings"]["mark"].clone()
+    }
+
+    /// Pairs `device`, leaving it connected.
+    fn connect_paired(&self, device: &str) -> (Client, Value) {
         self.host.set_pin_shown(true);
         self.f.rt.block_on(async {
             let mut ws = connect(self.port).await;
             send(&mut ws, hello(device, json!({"method":"pin", "pin":self.host.pairing_info().pin}))).await;
-            recv_kind(&mut ws, "welcome").await["settings"]["settings"]["mark"].clone()
+            let welcome = recv_kind(&mut ws, "welcome").await;
+            (ws, welcome)
         })
+    }
+
+    fn accepts(&self, device: &str, token: &Value) -> bool {
+        self.f.rt.block_on(async {
+            let mut ws = connect(self.port).await;
+            send(&mut ws, hello(device, json!({"method":"token", "token":token}))).await;
+            loop {
+                match recv(&mut ws).await["t"].as_str().unwrap() {
+                    "welcome" => return true,
+                    "denied" => return false,
+                    _ => {}
+                }
+            }
+        })
+    }
+
+    fn save_settings(&self, device: &str, mark: u32, updated_at: u64) {
+        let saved = crate::prefs::SavedSettings { settings: json!({"mark": mark}), updated_at };
+        assert!(self.shared.save_device_settings(device, saved).unwrap());
+    }
+
+    /// The unfinished removal the Mac was last told about.
+    fn issue(&self) -> Option<RemovalIssue> {
+        let events = self.delegate.events.lock().unwrap();
+        events
+            .iter()
+            .rev()
+            .find_map(|e| if let HostEvent::RemovalIssueChanged { issue } = e { Some(*issue) } else { None })
+            .flatten()
+    }
+
+    fn resolves_by_itself(&self) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while self.issue().is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.issue().is_none()
     }
 }
 
 #[test]
+fn a_removal_that_cannot_be_saved_blocks_the_device_and_warns_until_it_is() {
+    for all in [false, true] {
+        let data = SavedData::empty();
+        let first = data.launch();
+        let tablet = first.connect_paired("tablet").1["token"].clone();
+        let (mut ws, welcome) = first.connect_paired("phone");
+        let phone = welcome["token"].clone();
+
+        data.lock("", true);
+        if all {
+            first.host.forget_all_devices();
+        } else {
+            first.host.forget_device("phone".into());
+        }
+        assert_eq!(first.issue(), Some(RemovalIssue::NotSaved), "never looks like it worked");
+        assert!(first.host.has_device_data());
+        first.f.rt.block_on(recv_kind(&mut ws, "bye"));
+        assert!(!first.accepts("phone", &phone), "blocked at once all the same");
+        assert_eq!(first.accepts("tablet", &tablet), !all);
+        // Quitting tries once more. Here that fails too, which is why the
+        // warning says the device could come back.
+        first.host.stop();
+        assert_eq!(first.issue(), Some(RemovalIssue::NotSaved));
+        let second = data.launch();
+        assert!(second.accepts("phone", &phone));
+
+        if all {
+            second.host.forget_all_devices();
+        } else {
+            second.host.forget_device("phone".into());
+        }
+        assert_eq!(second.issue(), Some(RemovalIssue::NotSaved));
+        data.lock("", false);
+        assert!(second.resolves_by_itself(), "retried without being asked, and the warning goes");
+        assert_eq!(second.host.has_device_data(), !all);
+        second.host.stop();
+
+        let third = data.launch();
+        assert_eq!(third.issue(), None);
+        assert!(!third.accepts("phone", &phone), "still removed after a restart");
+        assert_eq!(third.accepts("tablet", &tablet), !all);
+        third.host.stop();
+    }
+}
+
+#[test]
+fn stopping_saves_a_removal_that_failed_earlier() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let phone = first.connect_paired("phone").1["token"].clone();
+    data.lock("", true);
+    first.host.forget_device("phone".into());
+    data.lock("", false);
+    first.host.stop();
+    assert_eq!(first.issue(), None);
+    let second = data.launch();
+    assert!(!second.accepts("phone", &phone));
+    second.host.stop();
+}
+
+#[test]
+fn turning_off_screen_mirroring_warns_when_it_cannot_be_saved() {
+    let data = SavedData::empty();
+    let launch = data.launch();
+    launch.pair("phone");
+    launch.host.set_display_allowed("phone".into(), true);
+    data.lock("", true);
+    launch.host.set_display_allowed("phone".into(), false);
+    assert_eq!(launch.issue(), Some(RemovalIssue::NotSaved));
+    data.lock("", false);
+    launch.host.retry_unsaved();
+    assert_eq!(launch.issue(), None);
+    launch.host.stop();
+    let next = data.launch();
+    assert!(!next.host.trusted_devices()[0].display_allowed);
+    next.host.stop();
+}
+
+#[test]
+fn failing_to_save_a_new_pairing_is_not_reported_as_a_removal() {
+    let data = SavedData::empty();
+    let launch = data.launch();
+    launch.pair("tablet");
+    data.lock("", true);
+    launch.pair("phone");
+    launch.host.rename_device("tablet".into(), "Kitchen".into());
+    assert!(launch.shared.unsaved());
+    assert_eq!(launch.issue(), None);
+    data.lock("", false);
+    launch.host.stop();
+}
+
+#[test]
+fn settings_of_a_removed_device_that_cannot_be_deleted_are_retried() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let phone = first.connect_paired("phone").1["token"].clone();
+    first.save_settings("phone", 1, 5);
+    data.lock("settings", true);
+    first.host.forget_device("phone".into());
+    assert_eq!(first.issue(), Some(RemovalIssue::FilesLeft));
+    assert!(first.host.has_device_data(), "Remove All stays on offer");
+    assert!(!first.accepts("phone", &phone));
+    first.host.stop();
+    assert_eq!(data.saved_settings(), 1);
+
+    // The next launch finds the file, can't delete it either, and says so.
+    let second = data.launch();
+    assert_eq!(second.issue(), Some(RemovalIssue::FilesLeft));
+    assert!(second.pair("phone").is_null(), "pairing again never brings removed settings back");
+    data.lock("settings", false);
+    second.save_settings("phone", 2, 6);
+    assert_eq!(second.issue(), None, "the old file is gone either way");
+    second.host.retry_unsaved();
+    assert_eq!(data.saved_settings(), 1, "the retry leaves the new settings alone");
+    second.host.stop();
+
+    let third = data.launch();
+    assert_eq!(third.pair("phone"), 2);
+    third.host.forget_all_devices();
+    assert_eq!(third.issue(), None);
+    assert!(!third.host.has_device_data());
+    assert_eq!(data.saved_settings(), 0);
+    third.host.stop();
+}
+
+#[test]
+fn a_damaged_list_that_cannot_be_deleted_is_retried() {
+    let damaged = SavedData::damaged();
+    let launch = damaged.launch();
+    damaged.lock("", true);
+    launch.host.forget_all_devices();
+    assert_eq!(launch.issue(), Some(RemovalIssue::FilesLeft));
+    assert!(launch.host.has_device_data());
+    assert!(damaged.quarantined());
+    damaged.lock("", false);
+    assert!(launch.resolves_by_itself());
+    assert!(!damaged.quarantined());
+    assert!(!launch.host.has_device_data());
+    launch.host.stop();
+}
+
+#[test]
 fn a_damaged_device_list_never_takes_saved_settings_with_it() {
-    let damaged = Damaged::new();
+    let damaged = SavedData::damaged();
     let first = damaged.launch();
     assert!(first.warned, "the person at the Mac is told");
     first.host.stop();
@@ -369,7 +569,7 @@ fn a_damaged_device_list_never_takes_saved_settings_with_it() {
 
 #[test]
 fn after_a_damaged_list_only_devices_it_may_have_named_keep_their_settings() {
-    let damaged = Damaged::new();
+    let damaged = SavedData::damaged();
     damaged.launch().host.stop();
     let second = damaged.launch();
     assert_eq!(second.pair("phone"), 1);
@@ -395,7 +595,7 @@ fn after_a_damaged_list_only_devices_it_may_have_named_keep_their_settings() {
 fn everything_kept_after_a_damaged_list_can_be_forgotten_without_pairing_first() {
     // On the launch that finds the damage, and on the one after it.
     for launches_before in [0, 1] {
-        let damaged = Damaged::new();
+        let damaged = SavedData::damaged();
         for _ in 0..launches_before {
             damaged.launch().host.stop();
         }

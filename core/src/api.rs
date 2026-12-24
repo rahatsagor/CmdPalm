@@ -161,6 +161,19 @@ pub enum HostEvent {
     Notice {
         message: String,
     },
+    /// Taking access away from a device, or deleting what is kept for it,
+    /// couldn't be finished on disk. None once it has been.
+    RemovalIssueChanged {
+        issue: Option<RemovalIssue>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemovalIssue {
+    /// The change applies now, but would be undone when CmdPalm reopens.
+    NotSaved,
+    /// The devices have no access, but some of their files are still here.
+    FilesLeft,
 }
 
 /// Actions that need AppKit or other system services.

@@ -128,6 +128,11 @@ struct MenuPanel: View {
                 Button("Open Settings") { permissions.requestControl() }
             }
         }
+        if let issue = host.removalIssue {
+            Callout(symbol: "exclamationmark.triangle.fill", tint: .orange, title: issue.title, message: issue.message) {
+                Button("Try Again") { host.retryRemovals() }
+            }
+        }
         if let version = updater.pendingVersion {
             Callout(symbol: "arrow.down.circle.fill", tint: .accentColor,
                     title: "CmdPalm \(version) is available", message: nil) {
@@ -222,6 +227,22 @@ struct MenuSections<Content: View>: View {
         // MenuBarExtra offers the whole screen height. Ask the capped
         // container for its ideal height so short sections stay compact.
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension RemovalIssue {
+    var title: String {
+        switch self {
+        case .notSaved: "Device access changes couldn’t be saved"
+        case .filesLeft: "Some removed device data couldn’t be deleted"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .notSaved: "Access is blocked for now, but it could come back when CmdPalm reopens. Keep CmdPalm open and make sure this Mac has free disk space. CmdPalm keeps trying to save the change."
+        case .filesLeft: "Removed devices can’t reconnect, but some of their data is still on this Mac. Check that you can change the CmdPalm folder in Library → Application Support. CmdPalm keeps trying to delete it."
+        }
     }
 }
 

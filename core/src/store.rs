@@ -60,20 +60,9 @@ pub fn quarantined(path: &Path) -> PathBuf {
 /// Write via a temporary file and rename so a crash never leaves a truncated
 /// file. Files are private to the user because they may contain token hashes.
 pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let json = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
-    let tmp = temp_path(path);
-    {
-        let mut file = open_private(&tmp)?;
-        file.write_all(&json)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-    }
-    fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    let mut json = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
+    json.push(b'\n');
+    save_bytes(path, &json)
 }
 
 pub fn save_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -81,14 +70,24 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let tmp = temp_path(path);
-    {
+    let write = || {
         let mut file = open_private(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-    }
-    fs::rename(&tmp, path).inspect_err(|_| {
+        fs::rename(&tmp, path)
+    };
+    // Saves are retried, so a full disk must not collect partial copies.
+    write().inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+/// Delete the file at `path`. One that is already gone counts as deleted.
+pub fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
 }
 
 /// A temporary name no other concurrent save uses, so two writers can never

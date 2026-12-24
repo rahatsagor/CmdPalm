@@ -53,6 +53,10 @@ pub(crate) struct SettingsSave {
 }
 
 impl SettingsSave {
+    pub fn path(&self) -> Option<PathBuf> {
+        self.dir.as_ref().map(|dir| file_path(dir, &self.id))
+    }
+
     pub fn write(&self) -> Result<(), SettingsError> {
         if let Some(dir) = &self.dir {
             let file = SettingsFile { version: 1, id: self.id.clone(), saved: self.saved.clone() };
@@ -115,6 +119,7 @@ impl DeviceSettings {
         Ok(true)
     }
 
+    /// Forget one device's settings. Returns the file to delete.
     pub(crate) fn forget(&mut self, id: &str) -> Option<PathBuf> {
         self.devices.remove(id)?;
         self.dir.as_ref().map(|dir| file_path(dir, id))
@@ -124,18 +129,11 @@ impl DeviceSettings {
         self.devices.keys().cloned().collect()
     }
 
-    pub fn remove(&mut self, id: &str) {
-        if let Some(path) = self.forget(id) {
-            let _ = fs::remove_file(path);
-        }
-    }
-
-    /// Forget settings of devices that are no longer paired.
-    pub fn retain(&mut self, paired: &[String]) {
+    /// Forget settings of devices that are no longer paired. Returns the
+    /// files to delete.
+    pub fn retain(&mut self, paired: &[String]) -> Vec<PathBuf> {
         let stale: Vec<String> = self.devices.keys().filter(|id| !paired.contains(id)).cloned().collect();
-        for id in stale {
-            self.remove(&id);
-        }
+        stale.iter().filter_map(|id| self.forget(id)).collect()
     }
 }
 
@@ -172,9 +170,11 @@ mod tests {
 
         let mut store = DeviceSettings::load(Some(path.clone()));
         assert_eq!(store.get("phone").unwrap().settings, json!({"theme": "dark"}));
-        store.retain(&["phone".to_string()]);
+        let stale = store.retain(&["phone".to_string()]);
         assert!(store.get("tablet").is_none());
-        store.remove("phone");
+        for path in stale.into_iter().chain(store.forget("phone")) {
+            fs::remove_file(path).unwrap();
+        }
         assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
     }
 

@@ -9,6 +9,21 @@ struct DevicesPane: View {
     var body: some View {
         @Bindable var preferences = preferences
         Form {
+            if let issue = host.removalIssue {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(issue.title, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(issue.message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Try Again") { host.retryRemovals() }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                }
+            }
             Section("Approvals") {
                 DescribedToggle(
                     "Let paired devices approve requests",
@@ -56,7 +71,7 @@ struct DevicesPane: View {
             }
 
             Section {
-                if host.trusted.isEmpty, host.hasDeviceData {
+                if host.trusted.isEmpty, host.hasDeviceData, host.removalIssue == nil {
                     Text("No devices are paired, but this Mac still keeps data from earlier ones, such as their phone settings. Pair a device again to restore its settings, or remove everything.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
