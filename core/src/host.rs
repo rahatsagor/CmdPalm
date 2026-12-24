@@ -126,13 +126,13 @@ impl Shared {
         permission: Box<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
         let dir = data_dir(&config);
-        let trust = TrustStore::load(dir.as_ref().map(|d| d.join("devices.json")));
+        let mut trust = TrustStore::load(dir.as_ref().map(|d| d.join("devices.json")));
         let mut settings = DeviceSettings::load(dir.as_ref().map(|d| d.join("settings")));
         // A device list that couldn't be read must not take every device's
         // settings with it, on this launch or a later one. Pairing a device
         // again brings its settings back.
-        if trust.complete() {
-            settings.retain(&trust.devices().into_iter().map(|d| d.id).collect::<Vec<_>>());
+        if let Some(keep) = trust.keep_settings(settings.ids()) {
+            settings.retain(&keep);
         }
         let deck = dir.as_ref().and_then(|d| load_deck(&d.join("deck.json"))).unwrap_or_default();
         engine.interrupts().set_shell_enabled(config.allow_shell);
@@ -755,6 +755,16 @@ impl CoreHost {
         if removed {
             self.shared.emit(HostEvent::DevicesChanged);
         }
+    }
+
+    /// Whether [`CoreHost::forget_all_devices`] has anything to delete. That
+    /// can be so with no paired devices, after their list was damaged.
+    pub fn has_device_data(&self) -> bool {
+        let state = self.shared.state();
+        let listed = !state.trust.devices().is_empty() || !state.trust.intact();
+        let quarantined = state.trust.quarantined_file().is_some();
+        drop(state);
+        listed || quarantined || !self.shared.device_settings().ids().is_empty()
     }
 
     pub fn forget_all_devices(&self) {

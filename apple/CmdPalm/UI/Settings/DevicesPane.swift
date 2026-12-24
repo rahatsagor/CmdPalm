@@ -56,7 +56,11 @@ struct DevicesPane: View {
             }
 
             Section {
-                if host.trusted.isEmpty {
+                if host.trusted.isEmpty, host.hasDeviceData {
+                    Text("No devices are paired, but this Mac still keeps data from earlier ones, such as their phone settings. Pair a device again to restore its settings, or remove everything.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if host.trusted.isEmpty {
                     Text("Devices you pair appear here. They reconnect without a code until you remove them.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -71,7 +75,7 @@ struct DevicesPane: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Each device’s phone settings, such as custom keyboards and gestures, are kept on this Mac and deleted when you remove the device.")
                         .fixedSize(horizontal: false, vertical: true)
-                    if !host.trusted.isEmpty {
+                    if host.hasDeviceData {
                         HStack {
                             Spacer()
                             Button("Remove All…", role: .destructive) { confirmForgetAll = true }
@@ -83,10 +87,12 @@ struct DevicesPane: View {
             }
         }
         .settingsForm()
-        .confirmationDialog("Remove all paired devices?", isPresented: $confirmForgetAll) {
+        .confirmationDialog(host.trusted.isEmpty ? "Remove all device data?" : "Remove all paired devices?", isPresented: $confirmForgetAll) {
             Button("Remove All", role: .destructive) { host.forgetAllDevices() }
         } message: {
-            Text("They are disconnected and must pair again with a QR code, PIN or approval. Their phone settings kept on this Mac are deleted.")
+            Text(host.trusted.isEmpty
+                ? "Phone settings and pairing records kept on this Mac are deleted, and any connected devices are disconnected. Earlier devices must pair again and start with no saved settings here."
+                : "They are disconnected and must pair again with a QR code, PIN or approval. All phone settings kept on this Mac are deleted.")
         }
     }
 }

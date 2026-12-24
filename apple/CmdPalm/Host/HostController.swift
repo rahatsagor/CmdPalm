@@ -18,6 +18,9 @@ final class HostController {
     private(set) var pairingExpiry = Date.distantPast
     private(set) var connected: [ConnectedDevice] = []
     private(set) var trusted: [TrustedDevice] = []
+    /// Whether anything about devices is kept on this Mac. After the device
+    /// list was damaged there can be, with no paired devices to show.
+    private(set) var hasDeviceData = false
     private(set) var deckSummary = DeckSummary(pages: 0, buttons: 0)
     private(set) var approvals: [ApprovalRequest] = [] {
         didSet {
@@ -103,7 +106,7 @@ final class HostController {
         permissions.onChange = { [weak self] in self?.permissionsChanged() }
         observeSystem()
         volume.start()
-        trusted = host.trustedDevices()
+        devicesDidChange()
         deckSummary = host.deckSummary()
     }
 
@@ -306,7 +309,7 @@ final class HostController {
             // People change key repeat in System Settings while connected.
             sendInputTiming()
         case .devicesChanged:
-            trusted = host.trustedDevices()
+            devicesDidChange()
             connected = host.connectedDevices()
         case .deckChanged:
             deckSummary = host.deckSummary()
@@ -325,11 +328,18 @@ final class HostController {
             onApprovalsChanged?()
         case let .paired(name):
             lastPaired = name
-            trusted = host.trustedDevices()
+            devicesDidChange()
             refreshPairing()
         case let .notice(message):
             notice = message
         }
+    }
+
+    private func devicesDidChange() {
+        trusted = host.trustedDevices()
+        hasDeviceData = host.hasDeviceData()
+        // Removing everything also resets a list that couldn't be read.
+        if !hasDeviceData, notice?.contains("paired devices") == true { notice = nil }
     }
 
     private func removeApproval(_ id: UInt64) {

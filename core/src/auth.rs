@@ -63,6 +63,8 @@ struct StoredDevice {
 struct TrustFile {
     version: u32,
     devices: Vec<StoredDevice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unconfirmed: Vec<String>,
 }
 
 pub struct TrustStore {
@@ -74,8 +76,10 @@ pub struct TrustStore {
     taken: u64,
     /// False when the file was there but couldn't be read or parsed.
     intact: bool,
-    /// A damaged list was set aside, now or on an earlier launch.
-    quarantined: bool,
+    /// Devices that may have been on a list that was damaged and set aside.
+    /// Their settings are kept until they pair again or everything is
+    /// forgotten. Saved with the list, so later launches know them too.
+    unconfirmed: Vec<String>,
 }
 
 /// A copy of the trusted devices, to write once the state lock is released.
@@ -147,14 +151,13 @@ pub(crate) fn clean(text: &str, max: usize) -> String {
 
 impl TrustStore {
     pub fn load(path: Option<PathBuf>) -> Self {
-        let (devices, intact) = match path.as_deref().map(store::try_load::<TrustFile>) {
-            Some(Loaded::Found(file)) if file.version == 1 => (file.devices, true),
-            Some(Loaded::Found(_)) => (Vec::new(), false),
-            Some(Loaded::Unusable) => (Vec::new(), false),
-            Some(Loaded::Missing) | None => (Vec::new(), true),
+        let (devices, unconfirmed, intact) = match path.as_deref().map(store::try_load::<TrustFile>) {
+            Some(Loaded::Found(file)) if file.version == 1 => (file.devices, file.unconfirmed, true),
+            Some(Loaded::Found(_)) => (Vec::new(), Vec::new(), false),
+            Some(Loaded::Unusable) => (Vec::new(), Vec::new(), false),
+            Some(Loaded::Missing) | None => (Vec::new(), Vec::new(), true),
         };
-        let quarantined = path.as_deref().is_some_and(|path| store::quarantined(path).exists());
-        Self { path, devices, revision: 0, taken: 0, intact, quarantined }
+        Self { path, devices, revision: 0, taken: 0, intact, unconfirmed }
     }
 
     /// Whether the saved list loaded, or there was none yet. An empty list
@@ -163,16 +166,23 @@ impl TrustStore {
         self.intact
     }
 
-    /// Whether a device missing from the list is known to be unpaired. After
-    /// a damaged list was set aside, later launches find no list, or one with
-    /// only the devices paired since, so its absence proves nothing.
-    pub fn complete(&self) -> bool {
-        self.intact && !self.quarantined
+    /// The devices, out of `saved`, whose settings to keep. None while the
+    /// list is unusable, when nothing is known about any of them.
+    pub fn keep_settings(&mut self, saved: Vec<String>) -> Option<Vec<String>> {
+        if !self.intact {
+            return None;
+        }
+        // The first launch after a damaged list was set aside finds no list.
+        // Any device with settings may have been on the damaged one.
+        if self.quarantined_file().is_some() && self.path.as_deref().is_some_and(|path| !path.exists()) {
+            self.unconfirmed = saved;
+        }
+        Some(self.devices.iter().map(|d| &d.device.id).chain(&self.unconfirmed).cloned().collect())
     }
 
-    /// Where a damaged list is kept, if there is one.
+    /// The damaged list that was set aside, if it is still there.
     pub fn quarantined_file(&self) -> Option<PathBuf> {
-        self.path.as_deref().filter(|_| self.quarantined).map(store::quarantined)
+        self.path.as_deref().map(store::quarantined).filter(|file| file.exists())
     }
 
     fn save(&mut self) {
@@ -186,7 +196,11 @@ impl TrustStore {
         }
         self.taken = self.revision;
         let path = self.path.clone()?;
-        Some(TrustSave { path, revision: self.revision, file: TrustFile { version: 1, devices: self.devices.clone() } })
+        Some(TrustSave {
+            path,
+            revision: self.revision,
+            file: TrustFile { version: 1, devices: self.devices.clone(), unconfirmed: self.unconfirmed.clone() },
+        })
     }
 
     /// The write of `revision` failed: offer the changes again.
@@ -217,6 +231,8 @@ impl TrustStore {
         let token = random_token(32);
         let now = unix_now();
         self.devices.retain(|d| d.device.id != info.id);
+        // From here on the list alone says whether it is paired.
+        self.unconfirmed.retain(|id| *id != info.id);
         if self.devices.len() >= MAX_DEVICES
             && let Some(oldest) =
                 self.devices.iter().enumerate().min_by_key(|(_, d)| d.device.last_seen).map(|(i, _)| i)
@@ -301,6 +317,7 @@ impl TrustStore {
 
     pub fn clear(&mut self) {
         self.devices.clear();
+        self.unconfirmed.clear();
         // Explicitly forgetting every device also resets an unusable list.
         self.intact = true;
         self.save();

@@ -280,26 +280,43 @@ fn an_unreadable_device_list_preserves_tokens_and_refuses_to_overwrite_the_file(
     assert!(f.host.trusted_devices().is_empty());
 }
 
-#[test]
-fn a_damaged_device_list_never_takes_saved_settings_with_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
-    let list = data.join("devices.json");
-    let saved = |mark: u32| crate::prefs::SavedSettings { settings: json!({"mark": mark}), updated_at: 5 };
-    let mut settings = crate::prefs::DeviceSettings::load(Some(data.join("settings")));
-    settings.set("phone", saved(1)).unwrap();
-    settings.set("tablet", saved(2)).unwrap();
-    std::fs::write(&list, br#"{"version":1,"devices":[{"trunc"#).unwrap();
+/// A data folder whose device list is damaged, with saved settings for a
+/// phone (1) and a tablet (2). Each launch opens CmdPalm on it again.
+struct Damaged {
+    data: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
 
-    let launch = || {
+struct Launch {
+    f: Fixture,
+    shared: Arc<Shared>,
+    host: CoreHost,
+    port: u16,
+    warned: bool,
+}
+
+impl Damaged {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let mut settings = crate::prefs::DeviceSettings::load(Some(data.join("settings")));
+        for (id, mark) in [("phone", 1), ("tablet", 2)] {
+            let saved = crate::prefs::SavedSettings { settings: json!({"mark": mark}), updated_at: 5 };
+            settings.set(id, saved).unwrap();
+        }
+        std::fs::write(data.join("devices.json"), br#"{"version":1,"devices":[{"trunc"#).unwrap();
+        Self { data, _dir: dir }
+    }
+
+    fn launch(&self) -> Launch {
         let f = fixture();
-        let config = HostConfig { data_dir: data.to_string_lossy().into(), ..f.config.clone() };
+        let config = HostConfig { data_dir: self.data.to_string_lossy().into(), ..f.config.clone() };
         let recorder = SharedRecorder::default();
         let sink = recorder.clone();
         let engine = InputEngine::spawn(move || sink, Box::new(|_| {}));
         let delegate = Arc::new(MockDelegate { posted: recorder, ..MockDelegate::default() });
         let shared = Arc::new(Shared::new(config, delegate.clone(), &engine, Box::new(|| true)));
-        let host = CoreHost::with_shared(shared, Some(engine));
+        let host = CoreHost::with_shared(shared.clone(), Some(engine));
         let port = host.start().unwrap();
         let warned = delegate
             .events
@@ -307,35 +324,97 @@ fn a_damaged_device_list_never_takes_saved_settings_with_it() {
             .unwrap()
             .iter()
             .any(|e| matches!(e, HostEvent::Notice { message } if message.contains("paired devices")));
-        (f, host, port, warned)
-    };
-    let pair = |f: &Fixture, host: &CoreHost, port: u16, device: &str| {
-        host.set_pin_shown(true);
-        f.rt.block_on(async {
-            let mut ws = connect(port).await;
-            send(&mut ws, hello(device, json!({"method":"pin", "pin":host.pairing_info().pin}))).await;
+        Launch { f, shared, host, port, warned }
+    }
+
+    fn saved_settings(&self) -> usize {
+        std::fs::read_dir(self.data.join("settings")).unwrap().count()
+    }
+
+    fn quarantined(&self) -> bool {
+        self.data.join("devices.json.corrupt").exists()
+    }
+}
+
+impl Launch {
+    /// Pairs `device` and returns the mark in the settings it gets back.
+    fn pair(&self, device: &str) -> Value {
+        self.host.set_pin_shown(true);
+        self.f.rt.block_on(async {
+            let mut ws = connect(self.port).await;
+            send(&mut ws, hello(device, json!({"method":"pin", "pin":self.host.pairing_info().pin}))).await;
             recv_kind(&mut ws, "welcome").await["settings"]["settings"]["mark"].clone()
         })
-    };
+    }
+}
 
-    let (_f, host, _, warned) = launch();
-    assert!(warned, "the person at the Mac is told");
-    host.stop();
+#[test]
+fn a_damaged_device_list_never_takes_saved_settings_with_it() {
+    let damaged = Damaged::new();
+    let first = damaged.launch();
+    assert!(first.warned, "the person at the Mac is told");
+    first.host.stop();
 
     // The damaged file was set aside, so this launch finds no list at all.
-    let (f, host, port, warned) = launch();
-    assert!(!warned);
-    assert_eq!(pair(&f, &host, port, "phone"), 1);
-    host.stop();
+    let second = damaged.launch();
+    assert!(!second.warned);
+    assert_eq!(second.pair("phone"), 1);
+    second.host.stop();
 
     // Now the list loads, but the tablet hasn't been paired again yet.
-    let (f, host, port, _) = launch();
-    assert_eq!(pair(&f, &host, port, "tablet"), 2);
+    let third = damaged.launch();
+    assert_eq!(third.pair("tablet"), 2);
+    third.host.stop();
+}
 
-    host.forget_all_devices();
-    host.stop();
-    assert_eq!(std::fs::read_dir(data.join("settings")).unwrap().count(), 0);
-    assert!(!data.join("devices.json.corrupt").exists(), "forgetting every device forgets the damaged list too");
+#[test]
+fn after_a_damaged_list_only_devices_it_may_have_named_keep_their_settings() {
+    let damaged = Damaged::new();
+    damaged.launch().host.stop();
+    let second = damaged.launch();
+    assert_eq!(second.pair("phone"), 1);
+    // Enough new devices to push the phone off the list.
+    for n in 0..64 {
+        let device =
+            serde_json::from_value(json!({"id": format!("new-{n}"), "name": "New", "model": "iPhone"})).unwrap();
+        second.shared.state().trust.issue(&device, "192.168.1.9".parse().unwrap());
+    }
+    assert!(!second.shared.state().trust.contains("phone"));
+    second.shared.save_trust();
+    second.host.stop();
+
+    let third = damaged.launch();
+    assert!(damaged.quarantined(), "cleaning up doesn't wait for the damaged list to go");
+    assert!(third.shared.device_settings().get("phone").is_none(), "known to be gone since");
+    assert!(third.shared.device_settings().get("tablet").is_some(), "may have been on the damaged list");
+    assert_eq!(damaged.saved_settings(), 1);
+    third.host.stop();
+}
+
+#[test]
+fn everything_kept_after_a_damaged_list_can_be_forgotten_without_pairing_first() {
+    // On the launch that finds the damage, and on the one after it.
+    for launches_before in [0, 1] {
+        let damaged = Damaged::new();
+        for _ in 0..launches_before {
+            damaged.launch().host.stop();
+        }
+        let launch = damaged.launch();
+        assert!(launch.host.trusted_devices().is_empty());
+        assert!(launch.host.has_device_data(), "so the Mac offers to remove it");
+
+        launch.host.forget_all_devices();
+        assert!(!launch.host.has_device_data());
+        assert_eq!(damaged.saved_settings(), 0);
+        assert!(!damaged.quarantined());
+        assert!(launch.pair("phone").is_null(), "pairing works again at once, starting afresh");
+        launch.host.stop();
+
+        let next = damaged.launch();
+        assert!(!next.warned);
+        assert_eq!(next.host.trusted_devices().len(), 1);
+        next.host.stop();
+    }
 }
 
 #[test]
