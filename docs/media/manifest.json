@@ -1,18 +1,18 @@
 {
   "source": {
-    "masterRelativePath": "../cmdpalm-promo-video/cmdpalm-launch/renders/cmdpalm-launch-phone-ui.mp4",
+    "masterRelativePath": "../cmdpalm-promo-video/cmdpalm-launch/renders/cmdpalm-launch-v121.mp4",
     "masterPathRelativeToLandingRepoRoot": true,
-    "masterPathFromCmdPalmRepoRoot": "../cmdpalm-dev/cmdpalm-promo-video/cmdpalm-launch/renders/cmdpalm-launch-phone-ui.mp4",
-    "masterSha256": "12a3654ac90b9d8f590741419950f0d1e6701222d3fea8f63a6b947939b48871",
-    "videoSourceCommit": "055350f",
-    "appSourceCommit": "e849c51a5f445fd37e8f764c486e0c12500bf29a",
-    "launchMediaDirectoryRelativeToCmdPalmRepoRoot": "../cmdpalm-dev/cmdpalm-landing-page/public/media/launch-055350f",
-    "sourceLandingManifestPathFromCmdPalmRepoRoot": "../cmdpalm-dev/cmdpalm-landing-page/public/media/launch-055350f/manifest.json",
+    "masterPathFromCmdPalmRepoRoot": "../cmdpalm-dev/cmdpalm-promo-video/cmdpalm-launch/renders/cmdpalm-launch-v121.mp4",
+    "masterSha256": "233a8f7f599415e1e74bad9a054043adbf23bd007dca9a035bf97c3f67a6aaa6",
+    "videoSourceCommit": "9433528",
+    "appSourceCommit": "857e7761188ad07be18bbe637f9af5827c741ec1",
+    "launchMediaDirectoryRelativeToCmdPalmRepoRoot": "../cmdpalm-dev/cmdpalm-landing-page/public/media/launch-9433528",
+    "sourceLandingManifestPathFromCmdPalmRepoRoot": "../cmdpalm-dev/cmdpalm-landing-page/public/media/launch-9433528/manifest.json",
     "inputFilmProbe": {
-      "path": "../cmdpalm-dev/cmdpalm-landing-page/public/media/launch-055350f/film-1080.mp4",
-      "sizeBytes": 20515137,
+      "path": "../cmdpalm-dev/cmdpalm-landing-page/public/media/launch-9433528/film-1080.mp4",
+      "sizeBytes": 19720984,
       "durationSeconds": 99.0,
-      "sha256": "379634ee6a121ce9de68f9e866e33563121f5b7e14feedb5e8057fe4364ebc0c",
+      "sha256": "299166cfe9413547283186d46a733a0e0afc1f88eeaf345101ed6a8d8c08f0bb",
       "video": {
         "codec_name": "h264",
         "width": 1920,
@@ -26,40 +26,41 @@
   "recipe": {
     "heroSegments": [
       {
-        "clip": "trackpad",
-        "startSeconds": 0.7,
-        "durationSeconds": 4.0
-      },
-      {
-        "clip": "keyboard",
-        "startSeconds": 0.3,
-        "durationSeconds": 3.2
-      },
-      {
         "clip": "display",
-        "startSeconds": 2.0,
-        "durationSeconds": 4.5
+        "startSeconds": 1.3,
+        "durationSeconds": 6.2
+      },
+      {
+        "clip": "trackpad",
+        "startSeconds": 6.2,
+        "durationSeconds": 3.4
       },
       {
         "clip": "deck",
-        "startSeconds": 0.8,
-        "durationSeconds": 3.2
+        "startSeconds": 1.5,
+        "durationSeconds": 6.0
       },
       {
         "clip": "voice",
         "startSeconds": 0.6,
+        "durationSeconds": 4.8
+      },
+      {
+        "clip": "control",
+        "startSeconds": 0.3,
         "durationSeconds": 3.4
       }
     ],
     "animatedWebP": {
       "fps": 12,
       "heroWidth": 800,
+      "displayWidth": 800,
       "featureWidth": 480,
       "heroQuality": 52,
       "featureQuality": 55
     },
     "filmPoster": {
-      "sourceFrameSeconds": 97.8,
+      "sourceFrameSeconds": 32.0,
       "width": 1280,
       "jpegQuality": 84
     }
@@ -67,20 +68,20 @@
   "assets": [
     {
       "path": "docs/media/hero.webp",
-      "sizeBytes": 1910106,
-      "sha256": "e37e80cd21904b8f0d8ca9d13de020357a5a836ea14cf1ddeb3903648bbbd37e",
+      "sizeBytes": 1849034,
+      "sha256": "9a42daba2d232222046eac94b160ba226f3f552bcb740d81ecff987ff7b32144",
       "mediaType": "image/webp",
       "width": 800,
       "height": 450,
       "animated": true,
-      "frameCount": 220,
-      "durationMilliseconds": 18260,
+      "frameCount": 285,
+      "durationMilliseconds": 23738,
       "probe": "webpmux -info"
     },
     {
       "path": "docs/media/trackpad.webp",
-      "sizeBytes": 496214,
-      "sha256": "c9c644d5793d4a912a51827b67855b65ba6ed66214bdc6c202b33dbe4bc45b9a",
+      "sizeBytes": 483026,
+      "sha256": "879339d13aeec5a8a8f0a2a513d9d7d6a0782550f68d9a8c8cd8c521d14639c5",
       "mediaType": "image/webp",
       "width": 480,
       "height": 270,
@@ -91,32 +92,32 @@
     },
     {
       "path": "docs/media/keyboard.webp",
-      "sizeBytes": 481238,
-      "sha256": "2febe36ac0bd0f10cb363acf0f0759c17b24ab613fc43fb06a737fc0264a3033",
+      "sizeBytes": 481062,
+      "sha256": "4fc287e1de064c0c61a26f2a616e381de07dee664a7100a466ec5763d4cf5bb4",
       "mediaType": "image/webp",
       "width": 480,
       "height": 270,
       "animated": true,
-      "frameCount": 95,
+      "frameCount": 96,
       "durationMilliseconds": 7968,
       "probe": "webpmux -info"
     },
     {
       "path": "docs/media/display.webp",
-      "sizeBytes": 146342,
-      "sha256": "86ea03c3e10f3cd8b62a6f3ea0c27a51f153bae30b7e8192de3a895455ecde47",
+      "sizeBytes": 552998,
+      "sha256": "535acd01fb6af113afba559ba65eb8ce59306ee28655dd249e624d78338d0a41",
       "mediaType": "image/webp",
-      "width": 480,
-      "height": 270,
+      "width": 800,
+      "height": 450,
       "animated": true,
-      "frameCount": 88,
+      "frameCount": 96,
       "durationMilliseconds": 7968,
       "probe": "webpmux -info"
     },
     {
       "path": "docs/media/custom.webp",
-      "sizeBytes": 409906,
-      "sha256": "1c123d964a75d710621d679d9fefbfbcdc88f19c60e7f6e5435ada948c3dda7f",
+      "sizeBytes": 409234,
+      "sha256": "7c264bf00b2b627face560dc5100e370f599e57f719ec659846c7295bc5e37c9",
       "mediaType": "image/webp",
       "width": 480,
       "height": 270,
@@ -127,20 +128,20 @@
     },
     {
       "path": "docs/media/deck.webp",
-      "sizeBytes": 538698,
-      "sha256": "48190cafdd4599896c8074b335c7bbe6ff6dfb01419f3ab93b10a016e30ea19c",
+      "sizeBytes": 214466,
+      "sha256": "d0c5be9f32cee34c021d4a39831a51834366706a6144b3001dd5ecf059088dc1",
       "mediaType": "image/webp",
       "width": 480,
       "height": 270,
       "animated": true,
-      "frameCount": 96,
+      "frameCount": 92,
       "durationMilliseconds": 7968,
       "probe": "webpmux -info"
     },
     {
       "path": "docs/media/apps-media.webp",
-      "sizeBytes": 333632,
-      "sha256": "63ef4412f6d004266f3b77bbbe7fefde2eab6bbd974e02dc6bd5dd95a5304132",
+      "sizeBytes": 331910,
+      "sha256": "b5cffc4917294de250718446d9c3369154beeb59c03a8e6ce944d39b391ec0b5",
       "mediaType": "image/webp",
       "width": 480,
       "height": 270,
@@ -151,8 +152,8 @@
     },
     {
       "path": "docs/media/voice.webp",
-      "sizeBytes": 237660,
-      "sha256": "7d29f0fbd373b9cfbcac0095b243e0d6e99fadf370a54c837d0ce6e5910a4d3f",
+      "sizeBytes": 247766,
+      "sha256": "890d8b92f7a8245f01f5e9c1145df6c70798500198a689663d466920dd643508",
       "mediaType": "image/webp",
       "width": 480,
       "height": 270,
@@ -163,15 +164,41 @@
     },
     {
       "path": "docs/media/film.jpg",
-      "sizeBytes": 62686,
-      "sha256": "9204728f00eb6839b716d30d572d3b85d310fafa56eac7de8584f487de865acc",
+      "sizeBytes": 63830,
+      "sha256": "7fcdff3a432eb118acc4b4e39ad1b235445f46d79bb02510e810a0c85615f10e",
       "mediaType": "image/jpeg",
       "width": 1280,
       "height": 720,
       "animated": false,
       "frameCount": 1,
       "durationMilliseconds": 0,
-      "sourceFrameSeconds": 97.8,
+      "sourceFrameSeconds": 32.0,
+      "probe": "magick identify"
+    },
+    {
+      "path": "docs/media/fullscreen.png",
+      "sizeBytes": 597210,
+      "sha256": "a605c0cd1065535c1a5fa162fe9c22d30d69c42be2293d939b12d4bab3270f6a",
+      "mediaType": "image/png",
+      "width": 1608,
+      "height": 786,
+      "animated": false,
+      "frameCount": 1,
+      "durationMilliseconds": 0,
+      "capture": "assets/real/v12-fullscreen.png",
+      "probe": "magick identify"
+    },
+    {
+      "path": "docs/media/connected.png",
+      "sizeBytes": 43406,
+      "sha256": "f2ac98e2fbe77c2412e6936c4548d81a490861a79e8a686717a56f13b695c725",
+      "mediaType": "image/png",
+      "width": 640,
+      "height": 456,
+      "animated": false,
+      "frameCount": 1,
+      "durationMilliseconds": 0,
+      "capture": "assets/real/v12-menu-false.png",
       "probe": "magick identify"
     }
   ]

@@ -29,7 +29,7 @@ Screen mirroring, trackpad, keyboard, shortcut deck and voice typing, together i
 
 <br />
 
-<a href="https://cmdpalm.app"><img src="docs/media/hero.webp" width="800" alt="CmdPalm mirrors the Mac screen to a phone with trackpad and keyboard controls, alongside shortcut decks and voice typing" /></a>
+<a href="https://cmdpalm.app"><img src="docs/media/hero.webp" width="800" alt="Tap the Mac screen, pin its preview, find the pointer, switch Deck pages, dictate a message and pause control from the Mac menu" /></a>
 
 </div>
 
@@ -81,7 +81,7 @@ Screen mirroring, trackpad, keyboard, shortcut deck and voice typing, together i
 
 ## See your Mac. Stay where you are.
 
-<a href="https://cmdpalm.app/guides/mac-screen-on-phone/"><img src="docs/media/display.webp" width="800" alt="A portrait phone mirrors the Mac display, moves the same pointer, and types the same words on both screens" /></a>
+<a href="https://cmdpalm.app/guides/mac-screen-on-phone/"><img src="docs/media/display.webp" width="800" alt="A tap on the landscape display opens What’s New on the Mac, then the live preview floats over Trackpad" /></a>
 
 **Screen mirroring** puts a selected Mac display on your phone, with a trackpad
 or keyboard beneath the live preview. Choose **View** to hide those controls.
@@ -101,6 +101,11 @@ over WebRTC; HTTPS also protects the browser page, controls and pairing. Pin
 the preview to keep it visible on other CmdPalm tabs. Drag the picture or tap
 the grip to switch corners. Tap the picture to return to Display, or tap the
 fullscreen button for a closer look. **Exit** takes you back to your other tab.
+
+<p align="center">
+  <img src="docs/media/fullscreen.png" width="680" alt="Landscape Display with Touch on, Pointer here, rotation, zoom and Exit controls" />
+</p>
+
 In fullscreen, use the left or right rotation button to fit a wide Mac screen
 along the length of an upright phone, even with orientation lock on. Tap the
 angle to return upright. **Fit** resets zoom without undoing the turn.
@@ -132,7 +137,7 @@ the Mac ends viewing. Audio continues to play on the Mac.
 <tr>
 <td width="50%" valign="top">
 
-<img src="docs/media/trackpad.webp" width="100%" alt="Tapping, scrolling and pinching on the phone moves and zooms on the Mac" />
+<img src="docs/media/trackpad.webp" width="100%" alt="Trackpad with Quick Actions and Find My Pointer highlighting the Mac pointer" />
 
 #### Trackpad
 Tap to click, drag, two-finger scrolling with real momentum, a one-thumb
@@ -184,7 +189,7 @@ Tap Edit and drag the keyboard tabs to put your groups in the order you want.
 </td>
 <td valign="top">
 
-<img src="docs/media/deck.webp" width="100%" alt="A grid of buttons on the phone controlling the Mac" />
+<img src="docs/media/deck.webp" width="100%" alt="Deck follows Keynote and VS Code, then the VS Code page is pinned" />
 
 #### Deck
 A button grid like a Stream Deck: shortcuts, text snippets, apps, websites,
@@ -219,10 +224,11 @@ slider shows a percentage and cancels pending adjustments when you mute.
 </td>
 <td valign="top">
 
-<img src="docs/media/voice.webp" width="100%" alt="Speaking into the phone while the Mac types the words" />
+<img src="docs/media/voice.webp" width="100%" alt="Dictation from Trackpad fills in a draft in Messages on the Mac" />
 
 #### Voice
-Talk into your phone and your Mac types what you say. Speech is recognised
+Tap the microphone on **Trackpad** to dictate into the active Mac text field.
+Tap Stop to finish the draft. Speech is recognised
 on the Mac itself and never sent to a server.
 
 </td>
@@ -235,7 +241,7 @@ shortcut Deck. [Manage device settings and backups →](https://cmdpalm.app/docs
 
 <div align="center">
 
-<a href="https://cmdpalm.app/#film"><img src="docs/media/film.jpg" width="640" alt="Watch the CmdPalm film" /></a>
+<a href="https://cmdpalm.app/#film"><img src="docs/media/film.jpg" width="640" alt="Watch the 99-second CmdPalm film featuring fullscreen touch and pinned previews" /></a>
 
 <sub><a href="https://cmdpalm.app/#film">▶ Watch the 99-second film on cmdpalm.app</a></sub>
 
@@ -397,9 +403,15 @@ and [troubleshooting](https://cmdpalm.app/docs/troubleshooting/).
      Mac, then install CmdPalm from Chrome's menu. Without it, Chrome can add
      a shortcut that opens in a browser tab.
 
-New Home Screen shortcuts use a short version of the Mac’s name. To add a
-second phone, choose **Pair Another** in the Mac menu. Choose **Hide QR Code**
-to return to the device list.
+New Home Screen shortcuts use a short version of the Mac’s name.
+
+<p align="center">
+  <img src="docs/media/connected.png" width="320" alt="Compact CmdPalm 1.2.1 menu showing the connected iPhone, pause switch, Pair Another, Settings and Quit" />
+</p>
+
+Open CmdPalm in the Mac menu bar to see who’s connected. Use the switch
+at the top to pause control. To add a second phone, choose **Pair Another**.
+Choose **Hide QR Code** to return to the device list.
 
 By default, use the Mac’s own mouse, trackpad or keyboard to enable PIN
 pairing, pairing requests or proxy access. **Settings → Devices → Let paired

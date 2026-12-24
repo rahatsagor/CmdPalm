@@ -1,9 +1,9 @@
 #!/bin/bash
 # Rebuilds README animations and the film poster in docs/media from the
-# versioned launch media directory (clips/ and film-1080.mp4).
+# versioned launch media directory (clips/ and film-1080.mp4) and the film project’s v1.2.1 UI captures.
 # Needs ffmpeg, ImageMagick, WebP tools, ffprobe and Python 3.
 #
-#   scripts/readme-media.sh path/to/landing-page/public/media/launch-055350f
+#   scripts/readme-media.sh path/to/landing-page/public/media/launch-9433528
 set -euo pipefail
 
 if [[ $# -ne 1 || ! -d "$1/clips" || ! -f "$1/film-1080.mp4" ]]; then
@@ -28,30 +28,40 @@ webp() {
   echo "$1.webp $(( $(stat -f%z "$OUT/$1.webp") / 1024 )) KB"
 }
 
-# Five feature moments in the current launch order. Display shows the finished edit.
+# Keep the tap, tab switch, pointer halo, page pin and menu pause in view.
+# Use the same cut list for encoding and provenance.
+export HERO_CUTS="display 1.3 6.2
+trackpad 6.2 3.4
+deck 1.5 6.0
+voice 0.6 4.8
+control 0.3 3.4"
 mkdir -p "$WORK/hero"
-ffmpeg -v error -y \
-  -ss 0.7 -t 4.0 -i "$SRC/clips/trackpad.mp4" \
-  -ss 0.3 -t 3.2 -i "$SRC/clips/keyboard.mp4" \
-  -ss 2.0 -t 4.5 -i "$SRC/clips/display.mp4" \
-  -ss 0.8 -t 3.2 -i "$SRC/clips/deck.mp4" \
-  -ss 0.6 -t 3.4 -i "$SRC/clips/voice.mp4" \
-  -filter_complex "[0:v][1:v][2:v][3:v][4:v]concat=n=5:v=1:a=0,fps=12,scale=800:-2:flags=lanczos[v]" \
+inputs=()
+streams=""
+count=0
+while read -r clip start duration; do
+  inputs+=(-ss "$start" -t "$duration" -i "$SRC/clips/$clip.mp4")
+  streams+="[$count:v]"
+  count=$((count + 1))
+done <<< "$HERO_CUTS"
+ffmpeg -v error -y "${inputs[@]}" \
+  -filter_complex "${streams}concat=n=$count:v=1:a=0,fps=12,scale=800:-2:flags=lanczos[v]" \
   -map "[v]" "$WORK/hero/f%04d.png"
 webp hero 12 52
 
 for clip in trackpad keyboard display custom deck apps-media voice; do
   mkdir -p "$WORK/$clip"
-  ffmpeg -v error -y -i "$SRC/clips/$clip.mp4" -vf "fps=12,scale=480:-2:flags=lanczos" "$WORK/$clip/f%04d.png"
+  width=480
+  if [[ "$clip" == display ]]; then width=800; fi
+  ffmpeg -v error -y -i "$SRC/clips/$clip.mp4" -vf "fps=12,scale=$width:-2:flags=lanczos" "$WORK/$clip/f%04d.png"
   webp "$clip" 12 55
 done
 
-# The film poster: sample the closing moments of the 99-second film and keep
-# the established play-button treatment and JPEG encoding.
-ffmpeg -v error -y -ss 97.8 -i "$SRC/film-1080.mp4" -frames:v 1 -vf scale=1280:-2 "$WORK/film.png"
-magick "$WORK/film.png" \( -size 1280x720 radial-gradient:'rgba(0,0,0,0.05)-rgba(0,0,0,0.6)' \) -compose over -composite \
-  -fill 'rgba(18,18,18,0.78)' -stroke 'rgba(255,255,255,0.9)' -strokewidth 4 -draw "circle 640,380 640,302" \
-  -stroke none -fill '#f9813d' -draw "polygon 618,342 618,418 684,380" \
+# Place the play button below the headline, clear of the fullscreen controls.
+ffmpeg -v error -y -ss 32.0 -i "$SRC/film-1080.mp4" -frames:v 1 -vf scale=1280:-2 "$WORK/film.png"
+magick "$WORK/film.png" \( -size 1280x720 radial-gradient:'rgba(0,0,0,0.0)-rgba(0,0,0,0.13)' \) -compose over -composite \
+  -fill 'rgba(18,18,18,0.78)' -stroke 'rgba(255,255,255,0.9)' -strokewidth 4 -draw "circle 230,540 230,478" \
+  -stroke none -fill '#f9813d' -draw "polygon 213,510 213,570 265,540" \
   -quality 84 -strip "$OUT/film.jpg"
 echo "film.jpg $(( $(stat -f%z "$OUT/film.jpg") / 1024 )) KB"
 
@@ -75,7 +85,7 @@ if not source_manifest_path.is_file():
     raise SystemExit(f"error: expected source manifest: {source_manifest_path}")
 source_manifest = json.loads(source_manifest_path.read_text())
 source = source_manifest.get("source", {})
-required = ["masterRelativePath", "masterSha256", "appSourceCommit", "renderCommit"]
+required = ["masterRelativePath", "masterSha256", "renderCommit"]
 missing = [key for key in required if not source.get(key)]
 if missing:
     raise SystemExit("error: missing source manifest metadata: " + ", ".join(missing))
@@ -97,7 +107,18 @@ audio_stream = next((s for s in film_probe["streams"] if s["codec_type"] == "aud
 if float(film_probe["format"]["duration"]) != 99 or (video_stream["width"], video_stream["height"]) != (1920, 1080):
     raise SystemExit("error: input film is not the expected 99-second 1920x1080 master encode")
 
-names = ["hero.webp", "trackpad.webp", "keyboard.webp", "display.webp", "custom.webp", "deck.webp", "apps-media.webp", "voice.webp", "film.jpg"]
+# This launch manifest identifies the film revision but omits the app revision.
+app_commit = source.get("appSourceCommit")
+if source["renderCommit"] == "9433528":
+    app_commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "v1.2.1^{commit}"], text=True).strip()
+if not app_commit:
+    raise SystemExit("error: missing app source revision")
+captures = master_path.parent.parent / "assets/real"
+screens = {"fullscreen.png": "v12-fullscreen.png", "connected.png": "v12-menu-false.png"}
+for name, capture in screens.items():
+    (out / name).write_bytes((captures / capture).read_bytes())
+
+names = ["hero.webp", "trackpad.webp", "keyboard.webp", "display.webp", "custom.webp", "deck.webp", "apps-media.webp", "voice.webp", "film.jpg", *screens]
 assets = []
 for name in names:
     path = out / name
@@ -129,13 +150,13 @@ for name in names:
     else:
         dimensions = subprocess.check_output(["magick", "identify", "-format", "%w %h", str(path)], text=True).split()
         asset.update({
-            "mediaType": "image/jpeg",
+            "mediaType": "image/png" if name in screens else "image/jpeg",
             "width": int(dimensions[0]),
             "height": int(dimensions[1]),
             "animated": False,
             "frameCount": 1,
             "durationMilliseconds": 0,
-            "sourceFrameSeconds": 97.8,
+            **({"capture": "assets/real/" + screens[name]} if name in screens else {"sourceFrameSeconds": 32.0}),
             "probe": "magick identify",
         })
     assets.append(asset)
@@ -147,7 +168,7 @@ manifest = {
         "masterPathFromCmdPalmRepoRoot": master_path_from_repo,
         "masterSha256": source["masterSha256"],
         "videoSourceCommit": source["renderCommit"],
-        "appSourceCommit": source["appSourceCommit"],
+        "appSourceCommit": app_commit,
         "launchMediaDirectoryRelativeToCmdPalmRepoRoot": os.path.relpath(src, root),
         "sourceLandingManifestPathFromCmdPalmRepoRoot": os.path.relpath(source_manifest_path, root),
         "inputFilmProbe": {
@@ -162,14 +183,11 @@ manifest = {
     },
     "recipe": {
         "heroSegments": [
-            {"clip": "trackpad", "startSeconds": 0.7, "durationSeconds": 4.0},
-            {"clip": "keyboard", "startSeconds": 0.3, "durationSeconds": 3.2},
-            {"clip": "display", "startSeconds": 2.0, "durationSeconds": 4.5},
-            {"clip": "deck", "startSeconds": 0.8, "durationSeconds": 3.2},
-            {"clip": "voice", "startSeconds": 0.6, "durationSeconds": 3.4},
+            {"clip": clip, "startSeconds": float(start), "durationSeconds": float(duration)}
+            for clip, start, duration in (line.split() for line in os.environ["HERO_CUTS"].splitlines())
         ],
-        "animatedWebP": {"fps": 12, "heroWidth": 800, "featureWidth": 480, "heroQuality": 52, "featureQuality": 55},
-        "filmPoster": {"sourceFrameSeconds": 97.8, "width": 1280, "jpegQuality": 84},
+        "animatedWebP": {"fps": 12, "heroWidth": 800, "displayWidth": 800, "featureWidth": 480, "heroQuality": 52, "featureQuality": 55},
+        "filmPoster": {"sourceFrameSeconds": 32.0, "width": 1280, "jpegQuality": 84},
     },
     "assets": assets,
 }
