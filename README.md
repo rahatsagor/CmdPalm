@@ -29,7 +29,7 @@ Screen mirroring, trackpad, keyboard, shortcut deck and voice typing, together i
 
 <br />
 
-<a href="https://cmdpalm.app"><img src="docs/media/hero.webp" width="800" alt="Tap the Mac screen, pin its preview, find the pointer, switch Deck pages, dictate a message and pause control from the Mac menu" /></a>
+<a href="https://cmdpalm.app"><img src="docs/media/hero.webp?v=ec5c0b8" width="800" alt="Tap the Mac screen, pin its preview, find the pointer, switch Deck pages, dictate a message and pause control from the Mac menu" /></a>
 
 </div>
 
@@ -81,7 +81,7 @@ Screen mirroring, trackpad, keyboard, shortcut deck and voice typing, together i
 
 ## See your Mac. Stay where you are.
 
-<a href="https://cmdpalm.app/guides/mac-screen-on-phone/"><img src="docs/media/display.webp" width="800" alt="A tap on the landscape display opens What’s New on the Mac, then the live preview floats over Trackpad" /></a>
+<a href="https://cmdpalm.app/guides/mac-screen-on-phone/"><img src="docs/media/display.webp?v=ec5c0b8" width="800" alt="A tap on the landscape display opens What’s New on the Mac, then the live preview floats over Trackpad" /></a>
 
 **Screen mirroring** puts a selected Mac display on your phone, with a trackpad
 or keyboard beneath the live preview. Choose **View** to hide those controls.
@@ -103,7 +103,7 @@ the grip to switch corners. Tap the picture to return to Display, or tap the
 fullscreen button for a closer look. **Exit** takes you back to your other tab.
 
 <p align="center">
-  <img src="docs/media/fullscreen.png" width="680" alt="Landscape Display with Touch on, Pointer here, rotation, zoom and Exit controls" />
+  <img src="docs/media/fullscreen.png?v=ec5c0b8" width="680" alt="Landscape Display with Touch on, Pointer here, rotation, zoom and Exit controls" />
 </p>
 
 In fullscreen, use the left or right rotation button to fit a wide Mac screen
@@ -137,7 +137,7 @@ the Mac ends viewing. Audio continues to play on the Mac.
 <tr>
 <td width="50%" valign="top">
 
-<img src="docs/media/trackpad.webp" width="100%" alt="Trackpad with Quick Actions and Find My Pointer highlighting the Mac pointer" />
+<img src="docs/media/trackpad.webp?v=ec5c0b8" width="100%" alt="Trackpad with Quick Actions and Find My Pointer highlighting the Mac pointer" />
 
 #### Trackpad
 Tap to click, drag, two-finger scrolling with real momentum, a one-thumb
@@ -157,7 +157,7 @@ while typing or when space is tight.
 </td>
 <td width="50%" valign="top">
 
-<img src="docs/media/keyboard.webp" width="100%" alt="Typing on a full Mac keyboard on the phone" />
+<img src="docs/media/keyboard.webp?v=ec5c0b8" width="100%" alt="Typing on a full Mac keyboard on the phone" />
 
 #### Keyboard
 Shows your Mac's own layout, with sticky modifiers, function and media keys,
@@ -178,7 +178,7 @@ Send or clear the draft to resume Live.
 <tr>
 <td valign="top">
 
-<img src="docs/media/custom.webp" width="100%" alt="A custom game keyboard with WASD keys" />
+<img src="docs/media/custom.webp?v=ec5c0b8" width="100%" alt="A custom game keyboard with WASD keys" />
 
 #### Custom keyboards
 Only the keys you need, laid out how you like: arrows for slides, WASD for
@@ -189,7 +189,7 @@ Tap Edit and drag the keyboard tabs to put your groups in the order you want.
 </td>
 <td valign="top">
 
-<img src="docs/media/deck.webp" width="100%" alt="Deck follows Keynote and VS Code, then the VS Code page is pinned" />
+<img src="docs/media/deck.webp?v=ec5c0b8" width="100%" alt="Deck follows Keynote and VS Code, then the VS Code page is pinned" />
 
 #### Deck
 A button grid like a Stream Deck: shortcuts, text snippets, apps, websites,
@@ -211,7 +211,7 @@ running the next step; a failed Shortcut stops the sequence.
 <tr>
 <td valign="top">
 
-<img src="docs/media/apps-media.webp" width="100%" alt="Launching a Mac app from its icon on the phone" />
+<img src="docs/media/apps-media.webp?v=ec5c0b8" width="100%" alt="Launching a Mac app from its icon on the phone" />
 
 #### Apps and media
 Launch, switch, hide and quit apps with their real icons, including apps on
@@ -224,7 +224,7 @@ slider shows a percentage and cancels pending adjustments when you mute.
 </td>
 <td valign="top">
 
-<img src="docs/media/voice.webp" width="100%" alt="Dictation from Trackpad fills in a draft in Messages on the Mac" />
+<img src="docs/media/voice.webp?v=ec5c0b8" width="100%" alt="Dictation from Trackpad fills in a draft in Messages on the Mac" />
 
 #### Voice
 Tap the microphone on **Trackpad** to dictate into the active Mac text field.
@@ -241,7 +241,7 @@ shortcut Deck. [Manage device settings and backups →](https://cmdpalm.app/docs
 
 <div align="center">
 
-<a href="https://cmdpalm.app/#film"><img src="docs/media/film.jpg" width="640" alt="Watch the 99-second CmdPalm film featuring fullscreen touch and pinned previews" /></a>
+<a href="https://cmdpalm.app/#film"><img src="docs/media/film.jpg?v=ec5c0b8" width="640" alt="Watch the 99-second CmdPalm film featuring fullscreen touch and pinned previews" /></a>
 
 <sub><a href="https://cmdpalm.app/#film">▶ Watch the 99-second film on cmdpalm.app</a></sub>
 
@@ -406,7 +406,7 @@ and [troubleshooting](https://cmdpalm.app/docs/troubleshooting/).
 New Home Screen shortcuts use a short version of the Mac’s name.
 
 <p align="center">
-  <img src="docs/media/connected.png" width="320" alt="Compact CmdPalm 1.2.1 menu showing the connected iPhone, pause switch, Pair Another, Settings and Quit" />
+  <img src="docs/media/connected.png?v=ec5c0b8" width="320" alt="Compact CmdPalm 1.2.1 menu showing the connected iPhone, pause switch, Pair Another, Settings and Quit" />
 </p>
 
 Open CmdPalm in the Mac menu bar to see who’s connected. Use the switch

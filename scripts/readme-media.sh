@@ -3,7 +3,7 @@
 # versioned launch media directory (clips/ and film-1080.mp4) and the film project’s v1.2.1 UI captures.
 # Needs ffmpeg, ImageMagick, WebP tools, ffprobe and Python 3.
 #
-#   scripts/readme-media.sh path/to/landing-page/public/media/launch-9433528
+#   scripts/readme-media.sh path/to/landing-page/public/media/launch-ec5c0b8
 set -euo pipefail
 
 if [[ $# -ne 1 || ! -d "$1/clips" || ! -f "$1/film-1080.mp4" ]]; then
@@ -109,7 +109,7 @@ if float(film_probe["format"]["duration"]) != 99 or (video_stream["width"], vide
 
 # This launch manifest identifies the film revision but omits the app revision.
 app_commit = source.get("appSourceCommit")
-if source["renderCommit"] == "9433528":
+if not app_commit and source["renderCommit"] in ("9433528", "ec5c0b8"):
     app_commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "v1.2.1^{commit}"], text=True).strip()
 if not app_commit:
     raise SystemExit("error: missing app source revision")
@@ -192,5 +192,15 @@ manifest = {
     "assets": assets,
 }
 (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+# Give each published film a fresh URL even when GitHub caches the previous loop.
+readme = root / "README.md"
+text = readme.read_text()
+for name in names:
+    path = f"docs/media/{name}"
+    pattern = rf'src="{re.escape(path)}(?:\?v=[a-f0-9]+)?"'
+    text, count = re.subn(pattern, f'src="{path}?v={source["renderCommit"]}"', text)
+    if not count:
+        raise SystemExit(f"error: missing README reference for {path}")
+readme.write_text(text)
 print(f"manifest.json: {len(assets)} assets recorded")
 PY
