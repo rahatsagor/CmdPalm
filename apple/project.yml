@@ -38,7 +38,12 @@ targets:
       - package: Sparkle
     preBuildScripts:
       - name: Build Rust core
-        script: '"$SRCROOT/../scripts/build-core.sh"'
+        script: |
+          if [ "${CMDPALM_PREPARED_CORE:-0}" = 1 ]; then
+            "$SRCROOT/../scripts/build-core.sh" --check
+          else
+            "$SRCROOT/../scripts/build-core.sh"
+          fi
         basedOnDependencyAnalysis: false
         outputFiles:
           - $(SRCROOT)/Generated/cmdpalm_core.swift

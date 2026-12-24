@@ -27,6 +27,8 @@ jobs:
   checks:
     name: Validate release
     uses: ./.github/workflows/ci.yml
+    with:
+      full: true
 
   release:
     needs: checks

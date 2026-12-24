@@ -8,6 +8,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 TARGET=aarch64-apple-darwin
 OUT="$ROOT/apple/Generated"
 
+STATIC="$ROOT/target/$TARGET/release/libcmdpalm_core.a"
+if [[ "${1:-}" == --check ]]; then
+  for file in "$STATIC" "$OUT/cmdpalm_core.swift" "$OUT/cmdpalm_coreFFI.h" "$OUT/cmdpalm_coreFFI.modulemap"; do
+    if [[ ! -s "$file" ]]; then
+      echo "Missing prepared core output: $file" >&2
+      exit 1
+    fi
+  done
+  exit 0
+fi
+
 source "$ROOT/scripts/remap-paths.sh"
 
 # Xcode runs build phases with a minimal PATH.
@@ -43,7 +54,6 @@ REMAPPINGS+=("$ROOT=/cmdpalm")
 cd "$ROOT"
 cargo_remapped "${REMAPPINGS[@]}" -- build --locked --release --target "$TARGET" -p cmdpalm-core
 
-STATIC="$ROOT/target/$TARGET/release/libcmdpalm_core.a"
 # Spaces or target-specific Rust flags can skip the remaps; warn instead of failing.
 if [[ -f "$STATIC" ]]; then
   for mapping in "${REMAPPINGS[@]}"; do
@@ -59,7 +69,7 @@ LIB="$ROOT/target/$TARGET/release/libcmdpalm_core.dylib"
 STAMP="$OUT/.stamp"
 # Only rewrite the bindings when the library changed, so Xcode does not
 # recompile the Swift target on every build.
-if [[ ! -f "$STAMP" || "$LIB" -nt "$STAMP" || ! -f "$OUT/cmdpalm_core.swift" ]]; then
+if [[ ! -f "$STAMP" || "$LIB" -nt "$STAMP" || ! -s "$OUT/cmdpalm_core.swift" || ! -s "$OUT/cmdpalm_coreFFI.h" || ! -s "$OUT/cmdpalm_coreFFI.modulemap" ]]; then
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
   cargo run --locked --quiet --release -p uniffi-bindgen -- \

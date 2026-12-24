@@ -13,11 +13,17 @@ on:
   pull_request:
     paths-ignore: *docs
   workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: true
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests use a cumulative diff. Consecutive main pushes can cover
+  # different components, so one must not cancel the other's checks.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -27,7 +33,30 @@ defaults:
     shell: bash
 
 jobs:
+  plan:
+    name: Select checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.changes.outputs.core }}
+      web: ${{ steps.changes.outputs.web }}
+      app: ${{ steps.changes.outputs.app }}
+      release: ${{ steps.changes.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        env:
+          SELECTIVE: ${{ !inputs.full && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced)) }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci-plan.sh >> "$GITHUB_OUTPUT"
+
   core:
+    needs: plan
+    if: needs.plan.outputs.core != 'false'
     name: Rust core
     runs-on: macos-26
     timeout-minutes: 20
@@ -45,6 +74,8 @@ jobs:
       - run: cargo test --locked
 
   web:
+    needs: plan
+    if: needs.plan.outputs.web != 'false'
     name: Phone client
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -70,6 +101,8 @@ jobs:
           web/node_modules/.bin/tsc -p scripts
 
   app:
+    needs: plan
+    if: needs.plan.outputs.app != 'false'
     name: Mac app
     # GitHub currently provides the stable Xcode 27 compiler on this preview image.
     runs-on: xcode-27
@@ -94,9 +127,46 @@ jobs:
           brew update
           brew install xcodegen actionlint
           brew upgrade xcodegen actionlint
-      - name: Generate Swift bindings
-        # XcodeGen must see the generated Swift file on a fresh checkout.
-        run: scripts/build-core.sh
+      # Only branch/PR validation can use precompiled bindings. Never restore
+      # these in a tag, manual run, reusable validation or signed build.
+      - name: Identify native inputs
+        id: native_inputs
+        if: ${{ !inputs.full && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' && github.event_name == 'push') }}
+        run: |
+          # Include file names as well as content, so renames invalidate the pair.
+          {
+            rustc -vV
+            cargo -V
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-build-version
+            /usr/bin/cc --version
+            git ls-files -s -z -- Cargo.toml Cargo.lock core vendor tools .cargo \
+              scripts/build-core.sh scripts/remap-paths.sh .github/workflows/ci.yml
+          } > "$RUNNER_TEMP/native-inputs"
+          fingerprint="$(shasum -a 256 "$RUNNER_TEMP/native-inputs" | cut -d' ' -f1)"
+          echo "key=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Cache Mac core and matching Swift bindings
+        id: native
+        if: steps.native_inputs.outputs.key != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/aarch64-apple-darwin/release/libcmdpalm_core.a
+            apple/Generated/cmdpalm_core.swift
+            apple/Generated/cmdpalm_coreFFI.h
+            apple/Generated/cmdpalm_coreFFI.modulemap
+          key: native-v1-${{ runner.arch }}-${{ steps.native_inputs.outputs.key }}
+      - name: Prepare Rust core and Swift bindings
+        env:
+          CACHE_HIT: ${{ steps.native.outputs.cache-hit }}
+          RELEASE_CHECK: ${{ needs.plan.outputs.release }}
+        run: |
+          if [[ "$CACHE_HIT" == true && "$RELEASE_CHECK" == false ]] && scripts/build-core.sh --check; then
+            # License notices use cargo metadata --offline during bundling.
+            cargo fetch --locked --target aarch64-apple-darwin
+          else
+            scripts/build-core.sh
+          fi
       - name: Build phone client
         working-directory: web
         run: bun install --frozen-lockfile && bun run build
@@ -111,6 +181,7 @@ jobs:
       - name: Test
         env:
           CMDPALM_SKIP_WEB: "1"
+          CMDPALM_PREPARED_CORE: "1"
         run: |
           mkdir -p build
           xcodebuild test \
@@ -122,7 +193,8 @@ jobs:
             -resultBundlePath build/Tests.xcresult \
             | tee build/xcodebuild-test.log
       - name: Build release app
-        run: scripts/build-app.sh
+        if: needs.plan.outputs.release != 'false'
+        run: scripts/build-app.sh --ci-prepared
       - name: Upload build diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -122,10 +122,26 @@ Set `CMDPALM_HOST` if the host runs somewhere other than `127.0.0.1:8790`.
 
 ## Checks
 
-CI runs on pushes to `main` and on pull requests. It skips changes confined
-to top-level Markdown files, `docs/` (including README media), and GitHub
-issue or pull request templates. If any other file changes, the full suite
-runs. Manual runs and release checks always run the full suite.
+CI skips pushes to `main` and pull requests that only touch top-level Markdown,
+`docs/` (including README media), or GitHub issue and pull request templates.
+For other changes, `scripts/ci-plan.sh` combines the checks for all changed files.
+
+| Changed files | Checks |
+| --- | --- |
+| Phone source, public assets or tests | Phone |
+| Swift source or tests | Mac Debug build and tests |
+| Rust core source, examples or tests | Rust and Mac |
+| Shared protocol or connection handling | Phone, Rust and Mac |
+| Dependencies, workflows, build scripts, packaging, other or uncertain changes | All checks including the Release build |
+
+The Mac job also builds the bundled phone client and checks release tooling.
+Development builds can reuse the Rust library and matching Swift bindings
+when the native sources and toolchain match. Manual CI and release tags always
+run every check, including an ad-hoc Release build, without using that pair.
+The separate signing job only starts after validation and builds from a fresh
+checkout. Use **Actions → CI → Run workflow** to request full validation.
+
+Run the checks locally with these commands.
 
 ```sh
 cargo fmt --all --check
