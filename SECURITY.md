@@ -44,7 +44,7 @@ Only the latest release receives fixes.
   hash of it, together with the device ID, in
   `~/Library/Application Support/CmdPalm`. Removing a device in
   **Settings → Devices** revokes its token, deletes the phone settings kept
-  for it and disconnects it immediately. If the Mac can't write that to disk,
+  for it, damaged copies included, and disconnects it immediately. If the Mac can't write that to disk,
   the device stays blocked while CmdPalm runs but could reconnect after it
   reopens, so CmdPalm shows a warning and keeps retrying until it's saved.
   Files it can't delete are erased in place and deleted later, also after

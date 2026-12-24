@@ -15,6 +15,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The CmdPalm menu now tells you when it couldn’t read the list of paired devices. **Remove All** in Settings → Devices clears what’s left, even with no devices paired.
 - Removing a device now disconnects it before anything is saved. If the change can’t be saved, for example because the disk is full, CmdPalm warns you in its menu and in Settings → Devices, and keeps trying. Before, the device could quietly regain access the next time CmdPalm opened. The same goes for turning off a device’s screen mirroring, and for pairing a device again, which turns it off too.
 - CmdPalm also warns you if it can’t delete the settings it kept for a removed device. It erases what’s in them where it can, and keeps trying to delete them, even after you reopen it.
+- Removing a device now also deletes any damaged copy of its settings that CmdPalm had set aside. Copies left behind when CmdPalm was interrupted while saving are deleted the next time it opens.
 
 ## [1.2.1] - 2026-12-24
 

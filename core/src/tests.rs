@@ -340,9 +340,36 @@ impl SavedData {
 
     /// While locked, nothing directly inside `folder` can be saved or deleted.
     fn lock(&self, folder: &str, locked: bool) {
+        self.set_mode(folder, if locked { 0o500 } else { 0o700 });
+    }
+
+    fn set_mode(&self, folder: &str, mode: u32) {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::Permissions::from_mode(if locked { 0o500 } else { 0o700 });
-        std::fs::set_permissions(self.data.join(folder), mode).unwrap();
+        std::fs::set_permissions(self.data.join(folder), std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// The names and contents of the files in the settings folder.
+    fn settings_files(&self) -> std::collections::BTreeMap<String, String> {
+        let files = std::fs::read_dir(self.data.join("settings")).unwrap().map(|f| f.unwrap());
+        files.map(|f| (f.file_name().into_string().unwrap(), std::fs::read_to_string(f.path()).unwrap())).collect()
+    }
+
+    /// Settings for a phone (1) and a tablet (2), both damaged and set aside
+    /// by a launch that both devices were paired on.
+    fn with_damaged_settings() -> Self {
+        let data = Self::empty();
+        let launch = data.launch();
+        for (device, mark) in [("phone", 1), ("tablet", 2)] {
+            launch.pair(device);
+            launch.save_settings(device, mark, 5);
+        }
+        launch.host.stop();
+        for (name, text) in data.settings_files() {
+            std::fs::write(data.data.join("settings").join(name), &text[..text.len() - 3]).unwrap();
+        }
+        data.launch().host.stop();
+        assert!(data.settings_files().keys().all(|name| name.ends_with(".json.corrupt")));
+        data
     }
 
     fn quarantined(&self) -> bool {
@@ -741,6 +768,115 @@ fn deleting_a_damaged_list_resumes_after_a_restart() {
     second.host.retry_unsaved();
     second.host.stop();
     assert!(!data.quarantined(), "damaged file still present, warning: {issue:?}");
+}
+
+#[test]
+fn removing_a_device_deletes_only_its_own_damaged_settings() {
+    let data = SavedData::with_damaged_settings();
+    let settings = data.data.join("settings");
+    // Not CmdPalm's, however close the names are.
+    let others = ["notes.json", "notes.json.corrupt", "0123456789abcdef0123456789abcdef.txt", "x.json.1.2.tmp"];
+    for name in others {
+        std::fs::write(settings.join(name), "{mine").unwrap();
+    }
+    let launch = data.launch();
+    launch.host.forget_device("phone".into());
+    assert_eq!(launch.issue(), None);
+    let mut left = data.settings_files();
+    for name in others {
+        assert_eq!(left.remove(name).as_deref(), Some("{mine"), "{name}");
+    }
+    assert_eq!(left.len(), 1);
+    assert!(left.values().all(|text| text.contains("tablet")), "kept until it is removed too");
+
+    launch.host.forget_device("tablet".into());
+    assert_eq!(data.saved_settings(), others.len());
+    assert!(!launch.host.has_device_data(), "other files aren't device data");
+    launch.host.stop();
+}
+
+#[test]
+fn damaged_settings_that_cannot_be_deleted_are_retried_after_a_restart() {
+    for all in [false, true] {
+        let data = SavedData::with_damaged_settings();
+        let first = data.launch();
+        data.lock("settings", true);
+        if all {
+            first.host.forget_all_devices();
+        } else {
+            first.host.forget_device("phone".into());
+        }
+        assert_eq!(first.issue(), Some(RemovalIssue::FilesLeft));
+        assert!(first.host.has_device_data());
+        first.host.stop();
+        assert!(!data.settings_files().values().any(|text| text.contains("phone")), "erased meanwhile");
+
+        let second = data.launch();
+        assert_eq!(second.issue(), Some(RemovalIssue::FilesLeft));
+        data.lock("settings", false);
+        assert!(second.resolves_by_itself());
+        assert_eq!(data.saved_settings(), if all { 0 } else { 1 });
+        assert_eq!(second.host.has_device_data(), !all);
+        second.host.stop();
+    }
+}
+
+#[test]
+fn removing_everything_retries_settings_it_could_not_list() {
+    let data = SavedData::with_damaged_settings();
+    let first = data.launch();
+    first.save_settings("phone", 3, 6);
+    data.set_mode("settings", 0o300);
+    first.host.forget_all_devices();
+    assert_eq!(first.issue(), Some(RemovalIssue::FilesLeft), "there may be files it doesn't know of");
+    assert!(first.host.has_device_data());
+    first.pair("phone");
+    first.save_settings("phone", 4, 7);
+    data.set_mode("settings", 0o700);
+    assert!(first.resolves_by_itself());
+    let left = data.settings_files();
+    assert_eq!(left.len(), 1);
+    assert!(left.values().all(|text| text.contains("phone") && text.contains('4')), "saved since, so kept");
+    first.host.stop();
+}
+
+#[test]
+fn copies_left_by_interrupted_saves_are_deleted_on_the_next_launch() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let phone = first.connect_paired("phone").1["token"].clone();
+    first.save_settings("phone", 1, 5);
+    first.host.stop();
+    let name = data.settings_files().into_keys().next().unwrap();
+    let left = [data.data.join("devices.json.123.4.tmp"), data.data.join("settings").join(format!("{name}.123.5.tmp"))];
+    for path in &left {
+        std::fs::write(path, "{\"half a sav").unwrap();
+    }
+    let second = data.launch();
+    assert!(left.iter().all(|path| !path.exists()));
+    assert_eq!(second.issue(), None);
+    assert!(second.accepts("phone", &phone));
+    assert_eq!(second.pair("phone"), 1);
+    second.host.stop();
+}
+
+#[test]
+fn remove_all_deletes_damaged_phone_settings() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.save_settings("phone", 42, 5);
+    first.host.stop();
+    let path = std::fs::read_dir(data.data.join("settings")).unwrap().next().unwrap().unwrap().path();
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.truncate(bytes.len() - 2);
+    std::fs::write(&path, bytes).unwrap();
+    let second = data.launch();
+    second.host.forget_all_devices();
+    let visible = second.host.has_device_data();
+    let warning = second.issue();
+    second.host.stop();
+    assert_eq!(data.saved_settings(), 0, "visible={visible} warning={warning:?}");
 }
 
 #[test]
