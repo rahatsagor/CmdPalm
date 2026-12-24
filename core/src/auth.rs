@@ -74,6 +74,8 @@ pub struct TrustStore {
     taken: u64,
     /// False when the file was there but couldn't be read or parsed.
     intact: bool,
+    /// A damaged list was set aside, now or on an earlier launch.
+    quarantined: bool,
 }
 
 /// A copy of the trusted devices, to write once the state lock is released.
@@ -151,13 +153,26 @@ impl TrustStore {
             Some(Loaded::Unusable) => (Vec::new(), false),
             Some(Loaded::Missing) | None => (Vec::new(), true),
         };
-        Self { path, devices, revision: 0, taken: 0, intact }
+        let quarantined = path.as_deref().is_some_and(|path| store::quarantined(path).exists());
+        Self { path, devices, revision: 0, taken: 0, intact, quarantined }
     }
 
     /// Whether the saved list loaded, or there was none yet. An empty list
     /// from an unreadable file says nothing about which devices are paired.
     pub fn intact(&self) -> bool {
         self.intact
+    }
+
+    /// Whether a device missing from the list is known to be unpaired. After
+    /// a damaged list was set aside, later launches find no list, or one with
+    /// only the devices paired since, so its absence proves nothing.
+    pub fn complete(&self) -> bool {
+        self.intact && !self.quarantined
+    }
+
+    /// Where a damaged list is kept, if there is one.
+    pub fn quarantined_file(&self) -> Option<PathBuf> {
+        self.path.as_deref().filter(|_| self.quarantined).map(store::quarantined)
     }
 
     fn save(&mut self) {

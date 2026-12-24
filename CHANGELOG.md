@@ -9,6 +9,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- If CmdPalm’s list of paired devices is damaged, reopening the app no longer deletes the settings your phones keep on the Mac, such as custom keyboards and gestures. Pair a phone again and its settings come back.
+- The CmdPalm menu now tells you when it couldn’t read the list of paired devices.
+
 ## [1.2.1] - 2026-12-24
 
 ### Fixed

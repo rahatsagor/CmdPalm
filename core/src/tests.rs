@@ -281,6 +281,64 @@ fn an_unreadable_device_list_preserves_tokens_and_refuses_to_overwrite_the_file(
 }
 
 #[test]
+fn a_damaged_device_list_never_takes_saved_settings_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let list = data.join("devices.json");
+    let saved = |mark: u32| crate::prefs::SavedSettings { settings: json!({"mark": mark}), updated_at: 5 };
+    let mut settings = crate::prefs::DeviceSettings::load(Some(data.join("settings")));
+    settings.set("phone", saved(1)).unwrap();
+    settings.set("tablet", saved(2)).unwrap();
+    std::fs::write(&list, br#"{"version":1,"devices":[{"trunc"#).unwrap();
+
+    let launch = || {
+        let f = fixture();
+        let config = HostConfig { data_dir: data.to_string_lossy().into(), ..f.config.clone() };
+        let recorder = SharedRecorder::default();
+        let sink = recorder.clone();
+        let engine = InputEngine::spawn(move || sink, Box::new(|_| {}));
+        let delegate = Arc::new(MockDelegate { posted: recorder, ..MockDelegate::default() });
+        let shared = Arc::new(Shared::new(config, delegate.clone(), &engine, Box::new(|| true)));
+        let host = CoreHost::with_shared(shared, Some(engine));
+        let port = host.start().unwrap();
+        let warned = delegate
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, HostEvent::Notice { message } if message.contains("paired devices")));
+        (f, host, port, warned)
+    };
+    let pair = |f: &Fixture, host: &CoreHost, port: u16, device: &str| {
+        host.set_pin_shown(true);
+        f.rt.block_on(async {
+            let mut ws = connect(port).await;
+            send(&mut ws, hello(device, json!({"method":"pin", "pin":host.pairing_info().pin}))).await;
+            recv_kind(&mut ws, "welcome").await["settings"]["settings"]["mark"].clone()
+        })
+    };
+
+    let (_f, host, _, warned) = launch();
+    assert!(warned, "the person at the Mac is told");
+    host.stop();
+
+    // The damaged file was set aside, so this launch finds no list at all.
+    let (f, host, port, warned) = launch();
+    assert!(!warned);
+    assert_eq!(pair(&f, &host, port, "phone"), 1);
+    host.stop();
+
+    // Now the list loads, but the tablet hasn't been paired again yet.
+    let (f, host, port, _) = launch();
+    assert_eq!(pair(&f, &host, port, "tablet"), 2);
+
+    host.forget_all_devices();
+    host.stop();
+    assert_eq!(std::fs::read_dir(data.join("settings")).unwrap().count(), 0);
+    assert!(!data.join("devices.json.corrupt").exists(), "forgetting every device forgets the damaged list too");
+}
+
+#[test]
 fn screen_viewing_needs_a_separate_native_grant_and_filters_late_lists() {
     let f = fixture();
     f.host.set_pin_shown(true);

@@ -115,6 +115,9 @@ pub(crate) struct Shared {
     pub housekeeping_wake: tokio::sync::Notify,
 }
 
+/// Shown on the Mac when the paired devices couldn't be loaded.
+const DEVICES_UNREADABLE: &str = "CmdPalm couldn’t read its list of paired devices, so they can’t connect. Quit and reopen CmdPalm. If a device asks to pair again, its phone settings come back once it’s paired.";
+
 impl Shared {
     pub(crate) fn new(
         config: HostConfig,
@@ -126,8 +129,9 @@ impl Shared {
         let trust = TrustStore::load(dir.as_ref().map(|d| d.join("devices.json")));
         let mut settings = DeviceSettings::load(dir.as_ref().map(|d| d.join("settings")));
         // A device list that couldn't be read must not take every device's
-        // settings with it.
-        if trust.intact() {
+        // settings with it, on this launch or a later one. Pairing a device
+        // again brings its settings back.
+        if trust.complete() {
             settings.retain(&trust.devices().into_iter().map(|d| d.id).collect::<Vec<_>>());
         }
         let deck = dir.as_ref().and_then(|d| load_deck(&d.join("deck.json"))).unwrap_or_default();
@@ -594,6 +598,9 @@ impl CoreHost {
         *running = Some(Running { runtime, shutdown });
         drop(running);
         self.shared.emit(HostEvent::Started { port, preferred_port_taken: taken });
+        if !self.shared.state().trust.intact() {
+            self.shared.emit(HostEvent::Notice { message: DEVICES_UNREADABLE.into() });
+        }
         Ok(port)
     }
 
@@ -751,9 +758,17 @@ impl CoreHost {
     }
 
     pub fn forget_all_devices(&self) {
-        self.shared.state().trust.clear();
+        let damaged = {
+            let mut state = self.shared.state();
+            state.trust.clear();
+            state.trust.quarantined_file()
+        };
         self.shared.save_trust();
         self.shared.remove_device_settings(None);
+        // It names the devices being forgotten.
+        if let Some(path) = damaged {
+            let _ = std::fs::remove_file(path);
+        }
         self.close_sessions("All devices were removed on the Mac. Pair again to reconnect.", false);
         self.shared.emit(HostEvent::DevicesChanged);
     }

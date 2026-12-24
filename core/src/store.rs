@@ -49,7 +49,12 @@ pub fn try_load<T: DeserializeOwned>(path: &Path) -> Loaded<T> {
 /// The name must not end in `.json`, or loaders that read a whole folder
 /// would load and rename it again on every launch.
 pub fn quarantine(path: &Path) {
-    let _ = fs::rename(path, path.with_extension("json.corrupt"));
+    let _ = fs::rename(path, quarantined(path));
+}
+
+/// Where [`quarantine`] keeps the file that was at `path`.
+pub fn quarantined(path: &Path) -> PathBuf {
+    path.with_extension("json.corrupt")
 }
 
 /// Write via a temporary file and rename so a crash never leaves a truncated
