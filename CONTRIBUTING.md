@@ -122,7 +122,10 @@ Set `CMDPALM_HOST` if the host runs somewhere other than `127.0.0.1:8790`.
 
 ## Checks
 
-CI runs all of these on every push.
+CI runs on pushes to `main` and on pull requests. It skips changes confined
+to top-level Markdown files, `docs/` (including README media), and GitHub
+issue or pull request templates. If any other file changes, the full suite
+runs. Manual runs and release checks always run the full suite.
 
 ```sh
 cargo fmt --all --check
