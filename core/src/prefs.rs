@@ -40,30 +40,24 @@ pub enum SettingsError {
     Io,
 }
 
+/// Settings by the name of the file they are in. The list of paired devices
+/// says which file is whose; see [`crate::auth::TrustStore::settings_key`].
 #[derive(Default)]
 pub struct DeviceSettings {
     dir: Option<PathBuf>,
-    devices: HashMap<String, SavedSettings>,
-    /// Files with nothing to keep: ones of removed devices that an earlier
-    /// launch couldn't delete, and saves that never finished.
-    discarded: Vec<PathBuf>,
+    loaded: HashMap<String, SavedSettings>,
 }
 
 pub(crate) struct SettingsSave {
     dir: Option<PathBuf>,
-    id: String,
-    saved: SavedSettings,
+    key: String,
+    file: SettingsFile,
 }
 
 impl SettingsSave {
-    pub fn path(&self) -> Option<PathBuf> {
-        self.dir.as_ref().map(|dir| file_path(dir, &self.id))
-    }
-
     pub fn write(&self) -> Result<(), SettingsError> {
         if let Some(dir) = &self.dir {
-            let file = SettingsFile { version: 1, id: self.id.clone(), saved: self.saved.clone() };
-            store::save(&file_path(dir, &self.id), &file).map_err(|err| {
+            store::save(&file_path(dir, &self.key), &self.file).map_err(|err| {
                 tracing::error!(%err, "could not save device settings");
                 SettingsError::Io
             })?;
@@ -73,39 +67,39 @@ impl SettingsSave {
 }
 
 impl DeviceSettings {
-    pub fn load(dir: Option<PathBuf>) -> Self {
-        let mut devices = HashMap::new();
-        let mut discarded = Vec::new();
-        let files = dir.as_deref().and_then(|dir| own_files(dir).ok()).unwrap_or_default();
-        // The settings themselves first: a damaged file is set aside under a
-        // name that a discarded one may have had.
-        let (settings, others): (Vec<_>, Vec<_>) =
-            files.into_iter().partition(|(_, path)| path.extension().is_some_and(|e| e == "json"));
-        for (key, path) in settings {
-            if store::discarded(&path) {
-                discarded.push(path);
-            } else if let Some(file) = store::load::<SettingsFile>(&path)
-                && file.version == 1
-                && key == file_key(&file.id)
-            {
-                devices.insert(file.id, file.saved);
-            }
-        }
-        for (_, path) in others {
-            if path.extension().is_some_and(|e| e == "tmp") || store::discarded(&path) {
-                discarded.push(path);
-            }
-        }
-        Self { dir, devices, discarded }
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Self { dir, loaded: HashMap::new() }
     }
 
-    pub fn get(&self, id: &str) -> Option<&SavedSettings> {
-        self.devices.get(id)
+    /// Load the file called `key`. Returns the device that saved it.
+    pub fn load(&mut self, key: &str) -> Option<String> {
+        let path = file_path(self.dir.as_ref()?, key);
+        if store::discarded(&path) {
+            return None;
+        }
+        let file = store::load::<SettingsFile>(&path).filter(|file| file.version == 1)?;
+        self.loaded.insert(key.to_string(), file.saved);
+        Some(file.id)
     }
 
-    /// Keep `saved` for `id` unless the Mac already has newer settings.
-    /// Returns whether anything changed.
-    pub(crate) fn prepare(&self, id: &str, saved: SavedSettings) -> Result<Option<SettingsSave>, SettingsError> {
+    /// The names of all settings files that can be found.
+    pub fn keys_on_disk(&self) -> Vec<String> {
+        let files = self.dir.as_deref().map(|dir| own_files(dir).0).unwrap_or_default();
+        files.into_iter().filter(|file| file.kind == Kind::Settings).map(|file| file.key).collect()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&SavedSettings> {
+        self.loaded.get(key)
+    }
+
+    /// Keep `saved` for the device `id` in the file called `key`, unless the
+    /// Mac already has newer settings. Returns None if nothing would change.
+    pub(crate) fn prepare(
+        &self,
+        key: &str,
+        id: &str,
+        saved: SavedSettings,
+    ) -> Result<Option<SettingsSave>, SettingsError> {
         if !saved.settings.is_object() {
             return Err(SettingsError::NotAnObject);
         }
@@ -113,109 +107,129 @@ impl DeviceSettings {
         if size > MAX_SETTINGS_BYTES {
             return Err(SettingsError::TooLarge);
         }
-        if self.devices.get(id).is_some_and(|old| old.updated_at > saved.updated_at || *old == saved) {
+        if self.loaded.get(key).is_some_and(|old| old.updated_at > saved.updated_at || *old == saved) {
             return Ok(None);
         }
-        Ok(Some(SettingsSave { dir: self.dir.clone(), id: id.to_string(), saved }))
+        let file = SettingsFile { version: 1, id: id.to_string(), saved };
+        Ok(Some(SettingsSave { dir: self.dir.clone(), key: key.to_string(), file }))
     }
 
     pub(crate) fn commit(&mut self, save: SettingsSave) {
-        self.devices.insert(save.id, save.saved);
+        self.loaded.insert(save.key, save.file.saved);
     }
 
-    #[cfg(test)]
-    pub fn set(&mut self, id: &str, saved: SavedSettings) -> Result<bool, SettingsError> {
-        let Some(save) = self.prepare(id, saved)? else { return Ok(false) };
-        save.write()?;
-        self.commit(save);
-        Ok(true)
-    }
-
-    /// Forget one device's settings; [`files_of`] has the files to delete.
-    pub(crate) fn forget(&mut self, id: &str) {
-        self.devices.remove(id);
+    pub fn retain(&mut self, wanted: impl Fn(&str) -> bool) {
+        self.loaded.retain(|key, _| wanted(key));
     }
 
     pub(crate) fn dir(&self) -> Option<PathBuf> {
         self.dir.clone()
     }
-
-    pub(crate) fn ids(&self) -> Vec<String> {
-        self.devices.keys().cloned().collect()
-    }
-
-    /// The files found on loading that have nothing to keep.
-    pub fn take_discarded(&mut self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.discarded)
-    }
-
-    /// Forget settings of devices that are no longer paired. Returns those
-    /// devices.
-    pub fn retain(&mut self, paired: &[String]) -> Vec<String> {
-        let stale: Vec<String> = self.devices.keys().filter(|id| !paired.contains(id)).cloned().collect();
-        for id in &stale {
-            self.forget(id);
-        }
-        stale
-    }
 }
 
-/// Every file in the settings folder that CmdPalm made, with the part of its
-/// name that says which device it is for. Besides the settings, that is a
-/// damaged copy that was set aside or a save that never finished.
-fn own_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Settings,
+    /// Set aside by [`store::quarantine`].
+    Damaged,
+    /// Left by a save that never finished.
+    Temporary,
+}
+
+struct OwnFile {
+    key: String,
+    kind: Kind,
+    path: PathBuf,
+}
+
+/// Every file in the settings folder that CmdPalm made, and whether that is
+/// sure to be all of them.
+fn own_files(dir: &Path) -> (Vec<OwnFile>, bool) {
     let entries = match fs::read_dir(dir) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries?,
+        Ok(entries) => entries,
+        Err(err) => return (Vec::new(), err.kind() == std::io::ErrorKind::NotFound),
     };
     let mut files = Vec::new();
+    let mut complete = true;
     for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        if let Some(key) = name.to_str().and_then(name_key)
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
+        if let Some((key, kind)) = entry.file_name().to_str().and_then(parse_name)
             && entry.file_type().is_ok_and(|kind| kind.is_file() || kind.is_symlink())
         {
-            files.push((key.to_string(), entry.path()));
+            files.push(OwnFile { key: key.to_string(), kind, path: entry.path() });
         }
     }
-    Ok(files)
+    (files, complete)
 }
 
-fn name_key(name: &str) -> Option<&str> {
-    let settings = store::temp_target(name).or_else(|| name.strip_suffix(".corrupt")).unwrap_or(name);
+fn parse_name(name: &str) -> Option<(&str, Kind)> {
+    let (settings, kind) = if let Some(target) = store::temp_target(name) {
+        (target, Kind::Temporary)
+    } else if let Some(target) = name.strip_suffix(".corrupt") {
+        (target, Kind::Damaged)
+    } else {
+        (name, Kind::Settings)
+    };
     let key = settings.strip_suffix(".json")?;
-    (key.len() == 32 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(key)
+    is_key(key).then_some((key, kind))
 }
 
-/// The files kept for one device, damaged copies included. When the folder
-/// can't be listed, the ones it could have.
-pub(crate) fn files_of(dir: &Path, id: &str) -> Vec<PathBuf> {
-    match own_files(dir) {
-        Ok(files) => {
-            let wanted = file_key(id);
-            files.into_iter().filter(|(key, _)| *key == wanted).map(|(_, path)| path).collect()
-        }
-        Err(_) => {
-            let path = file_path(dir, id);
-            vec![store::quarantined(&path), path]
+/// Whether `key` is a name CmdPalm gives settings files.
+pub(crate) fn is_key(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Delete every settings file that isn't `wanted`, given its name and a way to
+/// find out which device saved it. `gone` are names known to be unwanted, for
+/// when the folder can't be listed. Returns whether nothing unwanted is left.
+/// Call only while no settings are being saved.
+pub(crate) fn clean_up(
+    dir: &Path,
+    wanted: impl Fn(&str, &dyn Fn() -> Option<String>) -> bool,
+    gone: &[String],
+) -> bool {
+    let (files, complete) = own_files(dir);
+    let mut clean = complete;
+    for OwnFile { key, kind, path } in files {
+        let saved_by = || {
+            if kind != Kind::Settings {
+                return None;
+            }
+            let file: SettingsFile = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+            Some(file.id)
+        };
+        let keep = kind != Kind::Temporary && !store::discarded(&path) && wanted(&key, &saved_by);
+        clean &= keep || store::discard(&path).is_ok();
+    }
+    if !complete {
+        for path in gone.iter().map(|key| file_path(dir, key)) {
+            let _ = store::discard(&store::quarantined(&path));
+            let _ = store::discard(&path);
         }
     }
+    clean
 }
 
-/// The files kept for any device not in `ids`.
-pub(crate) fn files_except(dir: &Path, ids: &[String]) -> std::io::Result<Vec<PathBuf>> {
-    let keep: Vec<String> = ids.iter().map(|id| file_key(id)).collect();
-    Ok(own_files(dir)?.into_iter().filter(|(key, _)| !keep.contains(key)).map(|(_, path)| path).collect())
+/// A name no other settings file has had.
+pub(crate) fn new_key() -> String {
+    hex(&rand::random::<[u8; 16]>())
 }
 
-/// Device IDs come from the phone, so the file name is a hash of the ID
-/// rather than the ID itself.
-fn file_key(id: &str) -> String {
-    Sha256::digest(id.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+/// The name that depends only on the device. Versions up to 1.2.1 used it for
+/// the settings file. IDs come from the phone, so it is a hash of the ID.
+pub(crate) fn key_of_id(id: &str) -> String {
+    hex(&Sha256::digest(id.as_bytes())[..16])
 }
 
-fn file_path(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{}.json", file_key(id)))
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn file_path(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("{key}.json"))
 }
 
 #[cfg(test)]
@@ -227,42 +241,62 @@ mod tests {
         SavedSettings { settings: value, updated_at }
     }
 
-    #[test]
-    fn keeps_the_newest_settings_per_device_across_restarts() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings");
-        let mut store = DeviceSettings::load(Some(path.clone()));
-        assert_eq!(store.set("phone", saved(json!({"theme": "dark"}), 10)), Ok(true));
-        assert_eq!(store.set("phone", saved(json!({"theme": "light"}), 5)), Ok(false), "older copies lose");
-        assert_eq!(
-            store.set("phone", saved(json!({"theme": "dark"}), 10)),
-            Ok(false),
-            "identical copies are not rewritten"
-        );
-        assert_eq!(store.set("tablet", saved(json!({}), 1)), Ok(true));
-
-        let mut store = DeviceSettings::load(Some(path.clone()));
-        assert_eq!(store.get("phone").unwrap().settings, json!({"theme": "dark"}));
-        let stale = store.retain(&["phone".to_string()]);
-        assert!(store.get("tablet").is_none());
-        assert_eq!(stale, ["tablet"]);
-        store.forget("phone");
-        assert!(store.get("phone").is_none());
-        assert_eq!(files_except(&path, &["phone".to_string()]).unwrap(), files_of(&path, "tablet"));
-        assert_eq!(files_except(&path, &[]).unwrap().len(), 2);
+    fn set(store: &mut DeviceSettings, key: &str, saved: SavedSettings) -> Result<bool, SettingsError> {
+        let Some(save) = store.prepare(key, "phone", saved)? else { return Ok(false) };
+        save.write()?;
+        store.commit(save);
+        Ok(true)
     }
 
     #[test]
-    fn a_newly_damaged_file_is_kept_even_where_a_discarded_one_was() {
+    fn keeps_the_newest_settings_across_restarts() {
         let dir = tempfile::tempdir().unwrap();
-        let path = file_path(dir.path(), "phone");
-        let aside = store::quarantined(&path);
-        fs::write(&aside, "deleted by CmdPalm\n").unwrap();
-        assert!(store::discarded(&aside));
-        fs::write(&path, "{damaged").unwrap();
-        let mut store = DeviceSettings::load(Some(dir.path().into()));
-        assert!(store.take_discarded().is_empty());
-        assert_eq!(fs::read_to_string(&aside).unwrap(), "{damaged");
+        let path = dir.path().join("settings");
+        let (one, two) = (new_key(), new_key());
+        let mut store = DeviceSettings::new(Some(path.clone()));
+        assert_eq!(set(&mut store, &one, saved(json!({"theme": "dark"}), 10)), Ok(true));
+        assert_eq!(set(&mut store, &one, saved(json!({"theme": "light"}), 5)), Ok(false), "older copies lose");
+        assert_eq!(
+            set(&mut store, &one, saved(json!({"theme": "dark"}), 10)),
+            Ok(false),
+            "identical copies are not rewritten"
+        );
+        assert_eq!(set(&mut store, &two, saved(json!({}), 1)), Ok(true));
+
+        let mut store = DeviceSettings::new(Some(path.clone()));
+        assert_eq!(store.load(&one).as_deref(), Some("phone"));
+        assert_eq!(store.get(&one).unwrap().settings, json!({"theme": "dark"}));
+        assert_eq!(store.load(&new_key()), None);
+        assert_eq!(store.keys_on_disk().len(), 2);
+        assert!(clean_up(&path, |key, _| key == one, &[]));
+        assert_eq!(store.keys_on_disk(), [one]);
+    }
+
+    #[test]
+    fn cleaning_up_touches_only_files_cmdpalm_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = new_key();
+        let ours = [format!("{key}.json"), format!("{key}.json.corrupt"), format!("{key}.json.12.3.tmp")];
+        let others = [
+            "notes.json".to_string(),
+            "notes.json.corrupt".into(),
+            "x.json.1.2.tmp".into(),
+            format!("{key}.txt"),
+            format!("{key}.json.tmp"),
+            format!("{key}.json.a.1.tmp"),
+            format!("{}.json", key.to_uppercase() + "A"),
+        ];
+        for name in ours.iter().chain(&others) {
+            fs::write(dir.path().join(name), "{").unwrap();
+        }
+        fs::create_dir(dir.path().join(format!("{}.json", new_key()))).unwrap();
+        assert!(clean_up(dir.path(), |_, _| true, &[]));
+        assert!(!dir.path().join(&ours[2]).exists(), "no save is running, so it never finished");
+        assert!(dir.path().join(&ours[0]).exists() && dir.path().join(&ours[1]).exists());
+        assert!(clean_up(dir.path(), |_, _| false, &[]));
+        assert!(ours.iter().all(|name| !dir.path().join(name).exists()));
+        assert!(others.iter().all(|name| dir.path().join(name).exists()));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), others.len() + 1);
     }
 
     #[test]
@@ -271,17 +305,17 @@ mod tests {
         // A file where the folder should be, so nothing can be written there.
         let path = dir.path().join("settings");
         fs::write(&path, b"").unwrap();
-        let mut store = DeviceSettings::load(Some(path));
-        assert_eq!(store.set("phone", saved(json!({"theme": "dark"}), 1)), Err(SettingsError::Io));
-        assert!(store.get("phone").is_none(), "settings that would be gone after a restart aren't offered for copying");
+        let mut store = DeviceSettings::new(Some(path));
+        assert_eq!(set(&mut store, "a", saved(json!({"theme": "dark"}), 1)), Err(SettingsError::Io));
+        assert!(store.get("a").is_none(), "settings that would be gone after a restart aren't offered for copying");
     }
 
     #[test]
     fn rejects_non_objects_and_oversized_settings() {
-        let mut store = DeviceSettings::load(None);
-        assert_eq!(store.set("a", saved(json!([1, 2]), 1)), Err(SettingsError::NotAnObject));
+        let mut store = DeviceSettings::new(None);
+        assert_eq!(set(&mut store, "a", saved(json!([1, 2]), 1)), Err(SettingsError::NotAnObject));
         let big = "x".repeat(MAX_SETTINGS_BYTES);
-        assert_eq!(store.set("a", saved(json!({ "k": big }), 1)), Err(SettingsError::TooLarge));
+        assert_eq!(set(&mut store, "a", saved(json!({ "k": big }), 1)), Err(SettingsError::TooLarge));
         assert!(store.get("a").is_none());
     }
 }

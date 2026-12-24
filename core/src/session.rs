@@ -208,7 +208,7 @@ pub(crate) async fn run<S>(
     let key = auth::random_token(18);
     let (tx, mut outgoing) = mpsc::unbounded_channel();
     let config = shared.config();
-    let saved_settings = if authorized.remembered { shared.device_settings().get(&device.id).cloned() } else { None };
+    let saved_settings = authorized.remembered.then(|| shared.settings_of(&device.id)).flatten();
     let welcome = 'welcome: {
         let mut state = shared.state();
         // Checked under the same lock as the insert, so a device removed on
@@ -371,7 +371,8 @@ where
     // Pairing and reconnecting change the trusted devices. Saving them syncs
     // to disk, so it runs off the network threads.
     let saving = shared.clone();
-    let _ = tokio::task::spawn_blocking(move || saving.save_trust()).await;
+    let paired = result.as_ref().is_ok_and(|authorized| authorized.newly_paired && authorized.remembered);
+    let _ = tokio::task::spawn_blocking(move || if paired { saving.save_pairing() } else { saving.save_trust() }).await;
     result
 }
 
@@ -965,12 +966,11 @@ impl Connection {
             )),
             ClientMessage::SettingsList => {
                 let devices = self.shared.state().trust.devices();
-                let store = self.shared.device_settings();
                 let mut list: Vec<SettingsSource> = devices
                     .into_iter()
                     .filter(|d| d.id != self.device_id)
                     .filter_map(|d| {
-                        let saved = store.get(&d.id)?;
+                        let saved = self.shared.settings_of(&d.id)?;
                         Some(SettingsSource {
                             name: auth::visible_name(&d.name),
                             model: d.model,
@@ -982,8 +982,8 @@ impl Connection {
                 list.sort_by_key(|d| std::cmp::Reverse(d.updated_at));
                 Some(ServerMessage::SettingsList { devices: list })
             }
-            ClientMessage::SettingsCopy { from, id } => match self.shared.device_settings().get(&from) {
-                Some(saved) => Some(ServerMessage::Settings { saved: saved.clone(), id }),
+            ClientMessage::SettingsCopy { from, id } => match self.shared.settings_of(&from) {
+                Some(saved) => Some(ServerMessage::Settings { saved, id }),
                 None => Some(notice(NoticeLevel::Warning, "settings", "Those settings are no longer on this Mac.")),
             },
             ClientMessage::VoiceStop { cancel, id: request_id } => {

@@ -481,3 +481,30 @@ import Testing
         #expect(paused == 1)
     }
 }
+
+@Suite(.serialized) @MainActor struct QuittingTests {
+    /// Removing a device runs in the background, and quitting can't overtake it.
+    @Test(arguments: [false, true]) func quittingFinishesRemovingDevices(all: Bool) throws {
+        let folder = SystemInfo.dataDirectory
+        let list = folder.appending(path: "devices.json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: list) }
+        let devices = ["phone", "tablet"].map { id in
+            ["id": id, "name": id, "model": "", "pairedAt": 1, "lastSeen": 1, "lastAddress": "", "tokenHash": "00"] as [String: Any]
+        }
+        try JSONSerialization.data(withJSONObject: ["version": 1, "devices": devices]).write(to: list)
+
+        let name = "CmdPalm-quitting-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let host = HostController(preferences: Preferences(defaults: defaults), permissions: Permissions())
+        #expect(host.trusted.count == 2 && host.hasDeviceData)
+        if all {
+            host.forgetAllDevices()
+        } else {
+            host.trusted.forEach(host.forget)
+        }
+        host.shutdown()
+        #expect(try !String(contentsOf: list, encoding: .utf8).contains("tokenHash"))
+    }
+}

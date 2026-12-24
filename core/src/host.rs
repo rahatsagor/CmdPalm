@@ -1,6 +1,6 @@
 //! The [`CoreHost`] object Swift owns, and the state shared by server tasks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
@@ -96,19 +96,18 @@ pub(crate) struct Shared {
     /// the ticket of the deck saved last.
     pub deck_lock: Mutex<u64>,
     pub deck_tickets: AtomicU64,
-    /// The trusted-device file revision written last; see [`Shared::save_trust`].
-    trust_written: Mutex<u64>,
+    /// Held while the list of paired devices is being written, so writes
+    /// can't overlap or arrive out of order. Take it before the state lock.
+    trust_write: Mutex<()>,
     /// Open connections per address; see `server::ConnectionSlot`.
     pub connections: Mutex<HashMap<IpAddr, usize>>,
     pub settings: Mutex<DeviceSettings>,
-    /// Disk writes serialize independently of the settings read lock.
+    /// Disk writes serialize independently of the settings read lock. Take it
+    /// before any other lock here.
     settings_write: Mutex<()>,
-    /// Files of removed devices that couldn't be deleted yet, on this launch
-    /// or an earlier one. Changed only while holding `settings_write`.
-    leftovers: Mutex<HashSet<PathBuf>>,
-    /// Everything was to be deleted, but the settings folder couldn't be
-    /// listed, so there may be files in it that nobody knows about.
-    settings_unlisted: AtomicBool,
+    /// The last [`Shared::clean_up`] couldn't delete, or look for, everything
+    /// it should have.
+    files_left: AtomicBool,
     /// What the Mac was last told about unfinished removals.
     removal_issue: Mutex<Option<RemovalIssue>>,
     pub voices: Mutex<Voices>,
@@ -134,25 +133,10 @@ impl Shared {
         permission: Box<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
         let dir = data_dir(&config);
-        let mut trust = TrustStore::load(dir.as_ref().map(|d| d.join("devices.json")));
-        let mut settings = DeviceSettings::load(dir.as_ref().map(|d| d.join("settings")));
-        // A device list that couldn't be read must not take every device's
-        // settings with it, on this launch or a later one. Pairing a device
-        // again brings its settings back.
-        // A damaged copy whose device isn't known stays until everything is
-        // removed.
-        let mut stale = settings.take_discarded();
-        stale.extend(trust.quarantined_file().filter(|path| store::discarded(path)));
-        if let Some(dir) = &dir {
-            stale.extend(store::unfinished_saves(&dir.join("devices.json")));
-        }
-        if let (Some(keep), Some(dir)) = (trust.keep_settings(settings.ids()), settings.dir()) {
-            stale.extend(settings.retain(&keep).iter().flat_map(|id| prefs::files_of(&dir, id)));
-        }
-        let leftovers = stale.into_iter().filter(|path| !delete(path)).collect();
+        let (trust, settings) = load_devices(dir.as_deref());
         let deck = dir.as_ref().and_then(|d| load_deck(&d.join("deck.json"))).unwrap_or_default();
         engine.interrupts().set_shell_enabled(config.allow_shell);
-        Self {
+        let shared = Self {
             displays: crate::display::DisplayHub::default(),
             config: RwLock::new(Arc::new(config)),
             delegate,
@@ -161,12 +145,11 @@ impl Shared {
             paste_lock: Mutex::new(()),
             deck_lock: Mutex::new(0),
             deck_tickets: AtomicU64::new(0),
-            trust_written: Mutex::new(0),
+            trust_write: Mutex::new(()),
             connections: Mutex::new(HashMap::new()),
             settings: Mutex::new(settings),
             settings_write: Mutex::new(()),
-            leftovers: Mutex::new(leftovers),
-            settings_unlisted: AtomicBool::new(false),
+            files_left: AtomicBool::new(false),
             removal_issue: Mutex::new(None),
             voices: Mutex::new(Voices::default()),
             voice_epoch: AtomicU64::new(0),
@@ -189,7 +172,9 @@ impl Shared {
             icons: Mutex::new(HashMap::new()),
             permission,
             housekeeping_wake: tokio::sync::Notify::new(),
-        }
+        };
+        shared.clean_up(&[]);
+        shared
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {
@@ -241,61 +226,110 @@ impl Shared {
         }
     }
 
-    /// Write changes to the trusted devices. Saving syncs to disk, so call it
-    /// after the state lock is released, never while holding it.
+    /// Write changes to the trusted devices. Every change made before the call
+    /// has been written, or has failed, when it returns. Saving syncs to disk,
+    /// so call it after the state lock is released, never while holding it.
     pub fn save_trust(&self) {
-        let pending = self.state().trust.pending_save();
-        if let Some(save) = pending {
-            let revision = save.revision();
-            if save.write(&self.trust_written) {
-                self.state().trust.save_succeeded(save);
-            } else {
-                // Housekeeping tries again, so a device paired while the disk
-                // was full isn't forgotten when CmdPalm next opens, and one
-                // removed then doesn't come back.
-                self.state().trust.save_failed(revision);
+        {
+            let _writer = self.trust_write.lock().unwrap_or_else(|p| p.into_inner());
+            let pending = self.state().trust.pending_save();
+            if let Some(save) = pending {
+                // Housekeeping retries a failure, so a device paired while the
+                // disk was full isn't forgotten when CmdPalm next opens, and
+                // one removed then doesn't come back.
+                let written = save.write();
+                self.state().trust.save_finished(save, written);
             }
         }
         self.report_removals();
+    }
+
+    /// Delete every file kept for a device that no paired device uses, as the
+    /// list of paired devices has it now. Nothing needs to remember what is
+    /// left to delete, not even across launches: this finds out each time.
+    /// `gone` are the names of settings just removed, for when the folder
+    /// can't be listed.
+    fn clean_up(&self, gone: &[String]) {
+        {
+            // Settings are saved under this lock too, and only for paired
+            // devices, so nothing saved meanwhile can look unwanted.
+            let _writer = self.settings_write.lock().unwrap_or_else(|p| p.into_inner());
+            let (wanted, list) = {
+                let state = self.state();
+                (state.trust.wanted(), state.trust.path())
+            };
+            let folder = {
+                let mut settings = self.device_settings();
+                settings.retain(|key| wanted.in_use(key));
+                settings.dir()
+            };
+            let mut clean = true;
+            if let Some(list) = list {
+                let _writer = self.trust_write.lock().unwrap_or_else(|p| p.into_inner());
+                clean &= store::discard_unfinished_saves(&list);
+                let damaged = store::quarantined(&list);
+                if !wanted.damaged_list() || store::discarded(&damaged) {
+                    clean &= store::discard(&damaged).is_ok();
+                }
+            }
+            if let Some(folder) = folder {
+                clean &= prefs::clean_up(&folder, |key, id| wanted.settings(key, id), gone);
+            }
+            if !clean {
+                tracing::error!("could not delete everything kept for removed devices");
+            }
+            self.files_left.store(!clean, Ordering::Relaxed);
+        }
+        self.report_removals();
+    }
+
+    /// Save what a pairing changed. It may have pushed another device off a
+    /// full list, whose settings then go too.
+    pub fn save_pairing(&self) {
+        self.save_trust();
+        self.clean_up(&[]);
     }
 
     /// Whether [`Shared::retry_unsaved`] has anything to do.
     pub fn unsaved(&self) -> bool {
-        self.state().trust.unsaved() || self.files_left()
+        let trust = &self.state().trust;
+        trust.unread() || trust.unsaved() || self.files_left.load(Ordering::Relaxed)
     }
 
-    fn files_left(&self) -> bool {
-        self.settings_unlisted.load(Ordering::Relaxed) || !self.leftovers().is_empty()
-    }
-
-    /// Try again to write device changes and delete files that failed before.
+    /// Try again to read or write the list of paired devices, and to delete
+    /// files, where that failed before.
     pub fn retry_unsaved(&self) {
+        let read = self.reload_devices();
         self.save_trust();
+        if read || self.files_left.load(Ordering::Relaxed) {
+            self.clean_up(&[]);
+        }
+    }
+
+    /// Load the list of paired devices if it couldn't be read before. Until
+    /// then no device can pair or be let in as a paired one, so there is
+    /// nothing to lose. Returns whether that worked.
+    fn reload_devices(&self) -> bool {
+        let _settings = self.settings_write.lock().unwrap_or_else(|p| p.into_inner());
+        let _trust = self.trust_write.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.state().trust.unread() {
+            return false;
+        }
+        let (trust, settings) = load_devices(data_dir(&self.config()).as_deref());
+        if trust.unread() {
+            return false;
+        }
         {
-            let _writer = self.settings_write.lock().unwrap_or_else(|p| p.into_inner());
-            let paths = self.leftovers().iter().cloned().collect();
-            self.delete_device_files(paths);
-            if self.settings_unlisted.load(Ordering::Relaxed) {
-                self.delete_unused_settings();
+            let mut state = self.state();
+            // Removing everything meanwhile settles it differently.
+            if !state.trust.unread() {
+                return false;
             }
+            state.trust = trust;
         }
-        self.report_removals();
-    }
-
-    fn leftovers(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
-        self.leftovers.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Call while holding `settings_write`, so a file being deleted can't be
-    /// one just saved for a device that paired again.
-    fn delete_device_files(&self, paths: Vec<PathBuf>) {
-        for path in paths {
-            if delete(&path) {
-                self.leftovers().remove(&path);
-            } else {
-                self.leftovers().insert(path);
-            }
-        }
+        *self.device_settings() = settings;
+        self.emit(HostEvent::DevicesChanged);
+        true
     }
 
     /// Tell the Mac when removals start or stop being unfinished.
@@ -304,7 +338,7 @@ impl Shared {
         let mut told = self.removal_issue.lock().unwrap_or_else(|p| p.into_inner());
         let issue = if self.state().trust.revocation_failed() {
             Some(RemovalIssue::NotSaved)
-        } else if self.files_left() {
+        } else if self.files_left.load(Ordering::Relaxed) {
             Some(RemovalIssue::FilesLeft)
         } else {
             None
@@ -319,75 +353,19 @@ impl Shared {
         self.settings.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// The settings kept for a paired device.
+    pub fn settings_of(&self, id: &str) -> Option<SavedSettings> {
+        let key = self.state().trust.settings_key(id)?;
+        self.device_settings().get(&key).cloned()
+    }
+
     pub fn save_device_settings(&self, id: &str, saved: SavedSettings) -> Result<bool, SettingsError> {
-        let writer = self.settings_write.lock().unwrap_or_else(|p| p.into_inner());
-        if !self.state().trust.contains(id) {
-            return Ok(false);
-        }
-        let Some(save) = self.device_settings().prepare(id, saved)? else { return Ok(false) };
+        let _writer = self.settings_write.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(key) = self.state().trust.settings_key(id) else { return Ok(false) };
+        let Some(save) = self.device_settings().prepare(&key, id, saved)? else { return Ok(false) };
         save.write()?;
-        // The device paired again, and this replaced its old file.
-        if let Some(path) = save.path() {
-            self.leftovers().remove(&path);
-        }
         self.device_settings().commit(save);
-        drop(writer);
-        self.report_removals();
         Ok(true)
-    }
-
-    fn remove_settings(&self, id: &str) {
-        let writer = self.settings_write.lock().unwrap_or_else(|p| p.into_inner());
-        let dir = {
-            let mut settings = self.device_settings();
-            settings.forget(id);
-            settings.dir()
-        };
-        if let Some(dir) = dir {
-            self.delete_device_files(prefs::files_of(&dir, id));
-        }
-        drop(writer);
-        self.report_removals();
-    }
-
-    /// Delete every device's settings, and any device list that was set
-    /// aside, which names them.
-    fn remove_all_device_files(&self) {
-        let damaged = self.state().trust.quarantined_file();
-        let writer = self.settings_write.lock().unwrap_or_else(|p| p.into_inner());
-        let (known, dir) = {
-            let mut settings = self.device_settings();
-            (settings.retain(&[]), settings.dir())
-        };
-        self.delete_device_files(damaged.into_iter().collect());
-        if !self.delete_unused_settings()
-            && let Some(dir) = dir
-        {
-            self.delete_device_files(known.iter().flat_map(|id| prefs::files_of(&dir, id)).collect());
-        }
-        drop(writer);
-        self.report_removals();
-    }
-
-    /// Delete the files of every device that has no settings now. Returns
-    /// false if they couldn't be listed. Call while holding `settings_write`.
-    fn delete_unused_settings(&self) -> bool {
-        let (dir, used) = {
-            let settings = self.device_settings();
-            (settings.dir(), settings.ids())
-        };
-        let files = dir.map_or(Ok(Vec::new()), |dir| prefs::files_except(&dir, &used));
-        self.settings_unlisted.store(files.is_err(), Ordering::Relaxed);
-        match files {
-            Ok(files) => {
-                self.delete_device_files(files);
-                true
-            }
-            Err(err) => {
-                tracing::error!(%err, "could not list device settings");
-                false
-            }
-        }
     }
 
     pub fn voices(&self) -> MutexGuard<'_, Voices> {
@@ -502,8 +480,34 @@ impl Shared {
     }
 }
 
-fn delete(path: &Path) -> bool {
-    store::discard(path).inspect_err(|err| tracing::error!(%err, "could not delete a removed device's file")).is_ok()
+fn load_devices(dir: Option<&Path>) -> (TrustStore, DeviceSettings) {
+    let mut trust = TrustStore::load(dir.map(|d| d.join("devices.json")));
+    let mut settings = DeviceSettings::new(dir.map(|d| d.join("settings")));
+    load_settings(&mut trust, &mut settings);
+    (trust, settings)
+}
+
+/// Load the settings of every paired device and, after a damaged list, those
+/// of devices that may pair again.
+fn load_settings(trust: &mut TrustStore, settings: &mut DeviceSettings) {
+    for device in trust.devices() {
+        let Some(key) = trust.settings_key(&device.id) else { continue };
+        if settings.load(&key).is_some_and(|saved_by| saved_by != device.id) {
+            settings.retain(|other| other != key);
+        }
+    }
+    if trust.recovering() {
+        let mut found = Vec::new();
+        for key in settings.keys_on_disk() {
+            if settings.get(&key).is_none()
+                && let Some(id) = settings.load(&key)
+            {
+                found.push((id, key));
+            }
+        }
+        found.sort_by_key(|(_, key)| std::cmp::Reverse(settings.get(key).map(|saved| saved.updated_at)));
+        trust.recover(found, |key| settings.get(key).is_some());
+    }
 }
 
 fn data_dir(config: &HostConfig) -> Option<PathBuf> {
@@ -700,6 +704,7 @@ impl CoreHost {
 
     /// Start serving. Returns the port in use.
     pub fn start(&self) -> Result<u16, HostError> {
+        self.shared.report_removals();
         let mut running = self.running();
         if running.is_some() {
             return Ok(self.shared.port.load(Ordering::Relaxed));
@@ -728,7 +733,6 @@ impl CoreHost {
         if !self.shared.state().trust.intact() {
             self.shared.emit(HostEvent::Notice { message: DEVICES_UNREADABLE.into() });
         }
-        self.shared.report_removals();
         Ok(port)
     }
 
@@ -879,12 +883,12 @@ impl CoreHost {
     }
 
     pub fn forget_device(&self, id: String) {
-        let removed = self.shared.state().trust.remove(&id);
+        let settings = self.shared.state().trust.remove(&id);
         // Before any disk work, which can be slow or fail.
         self.close_device(&id, "This device was removed on the Mac. Pair again to reconnect.");
         self.shared.save_trust();
-        self.shared.remove_settings(&id);
-        if removed {
+        self.shared.clean_up(settings.as_slice());
+        if settings.is_some() {
             self.shared.emit(HostEvent::DevicesChanged);
         }
     }
@@ -892,17 +896,15 @@ impl CoreHost {
     /// Whether [`CoreHost::forget_all_devices`] has anything to delete. That
     /// can be so with no paired devices, after their list was damaged.
     pub fn has_device_data(&self) -> bool {
-        let (listed, damaged) = {
+        let (kept, damaged) = {
             let state = self.shared.state();
             let trust = &state.trust;
-            let listed = !trust.devices().is_empty() || !trust.intact() || trust.revocation_failed();
-            (listed, trust.quarantined_file())
+            let kept =
+                !trust.devices().is_empty() || !trust.intact() || trust.recovering() || trust.revocation_failed();
+            (kept, trust.path().map(|path| store::quarantined(&path)))
         };
-        let settings = self.shared.device_settings().dir();
-        listed
-            || self.shared.files_left()
-            || damaged.is_some_and(|path| path.exists())
-            || settings.is_some_and(|dir| prefs::files_except(&dir, &[]).map_or(true, |files| !files.is_empty()))
+        kept || self.shared.files_left.load(Ordering::Relaxed)
+            || damaged.is_some_and(|path| path.try_exists().unwrap_or(true))
     }
 
     /// Finish removals, and save other device changes, that failed earlier.
@@ -911,10 +913,10 @@ impl CoreHost {
     }
 
     pub fn forget_all_devices(&self) {
-        self.shared.state().trust.clear();
+        let settings = self.shared.state().trust.clear();
         self.close_sessions("All devices were removed on the Mac. Pair again to reconnect.", false);
         self.shared.save_trust();
-        self.shared.remove_all_device_files();
+        self.shared.clean_up(&settings);
         self.shared.emit(HostEvent::DevicesChanged);
     }
 

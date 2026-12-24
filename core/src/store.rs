@@ -152,16 +152,24 @@ pub fn temp_target(name: &str) -> Option<&str> {
     (number() && number()).then(|| parts.next()).flatten()
 }
 
-/// Copies left beside `path` by saves that never finished, such as when
-/// CmdPalm was killed. Look before anything is being saved there.
-pub fn unfinished_saves(path: &Path) -> Vec<PathBuf> {
-    let Some(entries) = path.parent().and_then(|dir| fs::read_dir(dir).ok()) else { return Vec::new() };
+/// Delete copies left beside `path` by saves that never finished, such as
+/// when CmdPalm was killed. Returns whether none are left. Call only while
+/// nothing is being saved there.
+pub fn discard_unfinished_saves(path: &Path) -> bool {
+    let entries = match path.parent().map(fs::read_dir) {
+        Some(Ok(entries)) => entries,
+        Some(Err(err)) => return err.kind() == std::io::ErrorKind::NotFound,
+        None => return true,
+    };
     let target = path.file_name().and_then(|name| name.to_str());
-    entries
-        .flatten()
-        .filter(|entry| target.is_some() && entry.file_name().to_str().and_then(temp_target) == target)
-        .map(|entry| entry.path())
-        .collect()
+    let mut clean = true;
+    for entry in entries {
+        clean &= entry.is_ok_and(|entry| {
+            entry.file_name().to_str().and_then(temp_target).is_none_or(|name| Some(name) != target)
+                || discard(&entry.path()).is_ok()
+        });
+    }
+    clean
 }
 
 fn open_private(path: &Path) -> std::io::Result<fs::File> {

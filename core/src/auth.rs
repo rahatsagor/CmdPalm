@@ -6,10 +6,9 @@
 //! works while the Mac shows it, and failed attempts are rate limited per
 //! address (per /64 for IPv6) and globally.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -18,6 +17,7 @@ use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::prefs;
 use crate::protocol::DeviceInfo;
 use crate::store::{self, Loaded};
 
@@ -57,35 +57,74 @@ struct StoredDevice {
     #[serde(flatten)]
     device: TrustedDevice,
     token_hash: String,
+    /// The name of its settings file. Every pairing after a removal gets a
+    /// new one, so no file from before can pass for its own. None for devices
+    /// paired by version 1.2.1 or older, whose file is named after their ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<String>,
+}
+
+impl StoredDevice {
+    fn settings_key(&self) -> String {
+        let key = self.settings.clone().filter(|key| prefs::is_key(key));
+        key.unwrap_or_else(|| prefs::key_of_id(&self.device.id))
+    }
+}
+
+/// What to do with things kept for devices that aren't on the list.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Earlier {
+    /// The list has always said who is paired, so settings of others can go.
+    #[default]
+    None,
+    /// An earlier list was damaged and set aside. Settings of devices it may
+    /// have named are kept until they pair again.
+    Damaged,
+    /// Everything was removed since, along with any damaged list.
+    Removed,
+}
+
+impl Earlier {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct TrustFile {
     version: u32,
     devices: Vec<StoredDevice>,
+    #[serde(default, skip_serializing_if = "Earlier::is_none")]
+    earlier: Earlier,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    unconfirmed: Vec<String>,
+    dropped: Vec<String>,
 }
 
+/// The paired devices. What is on disk for a device is wanted only if this
+/// says so, which makes the saved list the one record of what was removed:
+/// see [`TrustStore::wanted`].
 pub struct TrustStore {
     path: Option<PathBuf>,
     devices: Vec<StoredDevice>,
     /// Bumped by every change. The store lives under the state lock, so the
     /// file is written later, by whoever made the change, once it is released.
     revision: u64,
-    taken: u64,
-    /// The newest revision known to be on disk, and the devices in it. None
-    /// when the file couldn't be read, so it may name any device.
+    /// The revision on disk, and the devices in it. None when the file
+    /// couldn't be read, so it may name any device.
     saved: u64,
     on_disk: Option<Vec<StoredDevice>>,
-    /// The newest revision that couldn't be written.
-    failed: u64,
+    /// The last write failed.
+    failing: bool,
     /// False when the file was there but couldn't be read or parsed.
     intact: bool,
-    /// Devices that may have been on a list that was damaged and set aside.
-    /// Their settings are kept until they pair again or everything is
-    /// forgotten. Saved with the list, so later launches know them too.
-    unconfirmed: Vec<String>,
+    earlier: Earlier,
+    /// After a damaged list: the settings, by name and by [`prefs::key_of_id`],
+    /// of devices known to have been removed since.
+    dropped: Vec<String>,
+    /// After a damaged list: the settings found for devices not paired again
+    /// yet, by device ID.
+    recovered: HashMap<String, String>,
 }
 
 /// A copy of the trusted devices, to write once the state lock is released.
@@ -96,31 +135,53 @@ pub struct TrustSave {
 }
 
 impl TrustSave {
-    /// Writes the copy unless a newer one was written first; `written` holds
-    /// the revision written last and keeps writers one at a time. Returns
-    /// false when the write failed.
-    pub fn write(&self, written: &Mutex<u64>) -> bool {
-        let mut last = written.lock().unwrap_or_else(|p| p.into_inner());
-        if self.revision <= *last {
-            return true;
-        }
-        if let Err(err) = store::save(&self.path, &self.file) {
-            tracing::error!(%err, "could not save trusted devices");
-            if !self.delete_if_empty() {
-                return false;
-            }
-        }
-        *last = self.revision;
-        true
+    /// Returns false when the write failed. Writes must not overlap.
+    pub fn write(&self) -> bool {
+        store::save(&self.path, &self.file)
+            .inspect_err(|err| tracing::error!(%err, "could not save trusted devices"))
+            .is_ok()
+            || self.delete_if_empty()
     }
 
-    /// No list means no devices, and deleting one needs no free space.
+    /// No list means no devices, and deleting one needs no free space. Not
+    /// beside a damaged one, which would seem to have only just been found.
     fn delete_if_empty(&self) -> bool {
-        self.file.devices.is_empty() && self.file.unconfirmed.is_empty() && store::remove(&self.path).is_ok()
+        self.file.devices.is_empty()
+            && self.file.earlier != Earlier::Damaged
+            && !store::quarantined(&self.path).exists()
+            && store::remove(&self.path).is_ok()
+    }
+}
+
+/// Which files to keep, as of when it was made; see [`TrustStore::wanted`].
+pub struct Wanted {
+    /// The list is unusable, so any file may belong to a paired device.
+    everything: bool,
+    keys: HashSet<String>,
+    earlier: Earlier,
+    dropped: HashSet<String>,
+}
+
+impl Wanted {
+    /// Whether to keep the settings called `key`. `id` finds out which device
+    /// saved them, if possible; it is only needed after a damaged list.
+    pub fn settings(&self, key: &str, id: impl FnOnce() -> Option<String>) -> bool {
+        self.everything
+            || self.keys.contains(key)
+            || self.earlier == Earlier::Damaged
+                && !self.dropped.contains(key)
+                && !id().is_some_and(|id| self.dropped.contains(&prefs::key_of_id(&id)))
     }
 
-    pub fn revision(&self) -> u64 {
-        self.revision
+    /// Whether the settings called `key` are for a paired device, or one that
+    /// can still pair again to get them back.
+    pub fn in_use(&self, key: &str) -> bool {
+        self.keys.contains(key)
+    }
+
+    /// Whether to keep a damaged list that was set aside.
+    pub fn damaged_list(&self) -> bool {
+        self.earlier != Earlier::Removed
     }
 }
 
@@ -160,14 +221,32 @@ pub(crate) fn clean(text: &str, max: usize) -> String {
 
 impl TrustStore {
     pub fn load(path: Option<PathBuf>) -> Self {
-        let (devices, unconfirmed, intact) = match path.as_deref().map(store::try_load::<TrustFile>) {
-            Some(Loaded::Found(file)) if file.version == 1 => (file.devices, file.unconfirmed, true),
-            Some(Loaded::Found(_)) => (Vec::new(), Vec::new(), false),
-            Some(Loaded::Unusable) => (Vec::new(), Vec::new(), false),
-            Some(Loaded::Missing) | None => (Vec::new(), Vec::new(), true),
+        let (mut file, intact) = match path.as_deref().map(store::try_load::<TrustFile>) {
+            Some(Loaded::Found(file)) if file.version == 1 => (file, true),
+            Some(Loaded::Found(_) | Loaded::Unusable) => (TrustFile::default(), false),
+            Some(Loaded::Missing) | None => (TrustFile::default(), true),
         };
-        let on_disk = intact.then(|| devices.clone());
-        Self { path, devices, revision: 0, taken: 0, saved: 0, on_disk, failed: 0, intact, unconfirmed }
+        // Not `exists`, which also says no when the folder can't be searched.
+        let missing = path.as_deref().is_none_or(|path| matches!(path.try_exists(), Ok(false)));
+        if intact && missing {
+            // The launch after a damaged list was set aside finds no list.
+            let damaged = path.as_deref().map(store::quarantined);
+            if damaged.is_some_and(|file| file.exists() && !store::discarded(&file)) {
+                file.earlier = Earlier::Damaged;
+            }
+        }
+        Self {
+            path,
+            on_disk: (intact || missing).then(|| file.devices.clone()),
+            devices: file.devices,
+            revision: 0,
+            saved: 0,
+            failing: false,
+            intact,
+            earlier: file.earlier,
+            dropped: file.dropped,
+            recovered: HashMap::new(),
+        }
     }
 
     /// Whether the saved list loaded, or there was none yet. An empty list
@@ -176,59 +255,105 @@ impl TrustStore {
         self.intact
     }
 
-    /// The devices, out of `saved`, whose settings to keep. None while the
-    /// list is unusable, when nothing is known about any of them.
-    pub fn keep_settings(&mut self, saved: Vec<String>) -> Option<Vec<String>> {
-        if !self.intact {
-            return None;
-        }
-        // The first launch after a damaged list was set aside finds no list.
-        // Any device with settings may have been on the damaged one.
-        let damaged = self.quarantined_file().filter(|file| file.exists() && !store::discarded(file));
-        if damaged.is_some() && self.path.as_deref().is_some_and(|path| !path.exists()) {
-            self.unconfirmed = saved;
-        }
-        Some(self.devices.iter().map(|d| &d.device.id).chain(&self.unconfirmed).cloned().collect())
+    /// Whether the list is still where it was but couldn't be read, so it may
+    /// work later. A damaged one that was set aside is gone instead.
+    pub fn unread(&self) -> bool {
+        !self.intact && self.on_disk.is_none()
     }
 
-    /// Where a damaged list is set aside, whether or not there is one. Look
-    /// only when the state lock isn't held.
-    pub fn quarantined_file(&self) -> Option<PathBuf> {
-        self.path.as_deref().map(store::quarantined)
+    /// Whether things may be kept for devices that aren't on the list.
+    pub fn recovering(&self) -> bool {
+        self.earlier == Earlier::Damaged
+    }
+
+    /// After a damaged list, offer the settings `found`, as device ID and
+    /// file name with the newest first, to those devices when they pair
+    /// again. `loaded` says whether a file has usable settings.
+    pub fn recover(&mut self, found: Vec<(String, String)>, loaded: impl Fn(&str) -> bool) {
+        let wanted = self.wanted();
+        for (id, key) in found {
+            if !wanted.settings(&key, || Some(id.clone())) || wanted.in_use(&key) {
+                continue;
+            }
+            match self.devices.iter_mut().find(|d| d.device.id == id) {
+                // It paired again while its settings couldn't be found.
+                Some(device) if !loaded(&device.settings_key()) => {
+                    device.settings = Some(key);
+                    self.revision += 1;
+                }
+                Some(_) => {}
+                None => {
+                    self.recovered.entry(id).or_insert(key);
+                }
+            }
+        }
+    }
+
+    /// Which files to keep. Anything else CmdPalm made for a device is left
+    /// over from one that was removed, whenever that was.
+    pub fn wanted(&self) -> Wanted {
+        let used = self.devices.iter().map(StoredDevice::settings_key);
+        Wanted {
+            everything: !self.intact,
+            keys: used.chain(self.recovered.values().cloned()).collect(),
+            earlier: self.earlier,
+            dropped: self.dropped.iter().cloned().collect(),
+        }
+    }
+
+    /// The name of the settings file of a paired device.
+    pub fn settings_key(&self, id: &str) -> Option<String> {
+        self.devices.iter().find(|d| d.device.id == id).map(StoredDevice::settings_key)
+    }
+
+    /// Where the list is saved, and a damaged one set aside.
+    pub fn path(&self) -> Option<PathBuf> {
+        self.path.clone()
     }
 
     fn save(&mut self) {
         self.revision += 1;
     }
 
-    /// The changes made since the last call, to write with [`TrustSave::write`].
-    pub fn pending_save(&mut self) -> Option<TrustSave> {
-        if self.taken == self.revision {
+    /// The device is no longer paired. Returns the name of its settings.
+    fn drop_settings(&mut self, device: &StoredDevice) -> String {
+        let key = device.settings_key();
+        if self.recovering() {
+            for name in [key.clone(), prefs::key_of_id(&device.device.id)] {
+                if !self.dropped.contains(&name) {
+                    self.dropped.push(name);
+                }
+            }
+        }
+        key
+    }
+
+    /// The changes to write, if any. Report the result to
+    /// [`TrustStore::save_finished`] before asking again.
+    pub fn pending_save(&self) -> Option<TrustSave> {
+        if !self.unsaved() {
             return None;
         }
-        self.taken = self.revision;
-        let path = self.path.clone()?;
-        Some(TrustSave {
-            path,
-            revision: self.revision,
-            file: TrustFile { version: 1, devices: self.devices.clone(), unconfirmed: self.unconfirmed.clone() },
-        })
+        let file = TrustFile {
+            version: 1,
+            devices: self.devices.clone(),
+            earlier: self.earlier,
+            dropped: self.dropped.clone(),
+        };
+        Some(TrustSave { path: self.path.clone()?, revision: self.revision, file })
     }
 
-    /// The write of `revision` failed: offer the changes again.
-    pub fn save_failed(&mut self, revision: u64) {
-        if self.taken == revision {
-            self.taken = revision.saturating_sub(1);
-        }
-        self.failed = self.failed.max(revision);
-    }
-
-    /// `save`, or a newer one, was written.
-    pub fn save_succeeded(&mut self, save: TrustSave) {
-        if save.revision > self.saved {
+    pub fn save_finished(&mut self, save: TrustSave, written: bool) {
+        self.failing = !written;
+        if written {
             self.saved = save.revision;
             self.on_disk = Some(save.file.devices);
         }
+    }
+
+    /// Whether some change isn't on disk yet.
+    pub fn unsaved(&self) -> bool {
+        self.path.is_some() && self.saved != self.revision
     }
 
     /// Whether access taken away in memory would come back after a restart,
@@ -242,12 +367,7 @@ impl TrustStore {
                     && (now.device.display_allowed || !old.device.display_allowed)
             })
         };
-        self.failed > self.saved && self.on_disk.as_ref().is_none_or(|list| !list.iter().all(granted))
-    }
-
-    /// Whether some change hasn't been handed out to be written yet.
-    pub fn unsaved(&self) -> bool {
-        self.taken != self.revision
+        self.failing && self.on_disk.as_ref().is_none_or(|list| !list.iter().all(granted))
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -265,14 +385,18 @@ impl TrustStore {
     pub fn issue(&mut self, info: &DeviceInfo, address: IpAddr) -> String {
         let token = random_token(32);
         let now = unix_now();
-        self.devices.retain(|d| d.device.id != info.id);
-        // From here on the list alone says whether it is paired.
-        self.unconfirmed.retain(|id| *id != info.id);
+        let paired = self.devices.iter().position(|d| d.device.id == info.id).map(|i| self.devices.remove(i));
+        let recovered = self.recovered.remove(&info.id);
+        let settings = match paired {
+            Some(paired) => paired.settings,
+            None => Some(recovered.unwrap_or_else(prefs::new_key)),
+        };
         if self.devices.len() >= MAX_DEVICES
             && let Some(oldest) =
                 self.devices.iter().enumerate().min_by_key(|(_, d)| d.device.last_seen).map(|(i, _)| i)
         {
-            self.devices.remove(oldest);
+            let oldest = self.devices.remove(oldest);
+            self.drop_settings(&oldest);
         }
         self.devices.push(StoredDevice {
             device: TrustedDevice {
@@ -285,6 +409,7 @@ impl TrustStore {
                 display_allowed: false,
             },
             token_hash: hash_token(&token),
+            settings,
         });
         self.save();
         token
@@ -317,14 +442,11 @@ impl TrustStore {
         Some(found)
     }
 
-    pub fn remove(&mut self, id: &str) -> bool {
-        let before = self.devices.len();
-        self.devices.retain(|d| d.device.id != id);
-        let removed = self.devices.len() != before;
-        if removed {
-            self.save();
-        }
-        removed
+    /// Returns the name of its settings, or None if it wasn't paired.
+    pub fn remove(&mut self, id: &str) -> Option<String> {
+        let removed = self.devices.iter().position(|d| d.device.id == id).map(|i| self.devices.remove(i))?;
+        self.save();
+        Some(self.drop_settings(&removed))
     }
 
     pub fn display_allowed(&self, id: &str) -> bool {
@@ -350,12 +472,17 @@ impl TrustStore {
         true
     }
 
-    pub fn clear(&mut self) {
+    /// Returns the names of the settings of every device.
+    pub fn clear(&mut self) -> Vec<String> {
+        let keys = self.wanted().keys.into_iter().collect();
         self.devices.clear();
-        self.unconfirmed.clear();
+        self.recovered.clear();
+        self.dropped.clear();
+        self.earlier = Earlier::Removed;
         // Explicitly forgetting every device also resets an unusable list.
         self.intact = true;
         self.save();
+        keys
     }
 
     /// The stored name, including the mark of a name set on the Mac.
@@ -607,6 +734,8 @@ impl Pairing {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use std::net::Ipv4Addr;
 
@@ -624,7 +753,9 @@ mod tests {
         let mut trust = TrustStore::load(Some(path.clone()));
         let token = trust.issue(&device("a"), PHONE);
         assert!(!path.exists(), "written once the state lock is released, not inside it");
-        trust.pending_save().unwrap().write(&Mutex::new(0));
+        let save = trust.pending_save().unwrap();
+        let written = save.write();
+        trust.save_finished(save, written);
         assert!(trust.pending_save().is_none());
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(!raw.contains(&token), "raw tokens must never be stored");
@@ -638,24 +769,9 @@ mod tests {
         assert!(trust.verify(&device("a"), &token, PHONE).is_none(), "re-pairing revokes the old token");
         assert!(trust.verify(&device("a"), &second, PHONE).is_some());
 
-        assert!(trust.remove("a"));
+        assert!(trust.remove("a").is_some());
+        assert!(trust.remove("a").is_none());
         assert!(trust.verify(&device("a"), &second, PHONE).is_none());
-    }
-
-    #[test]
-    fn an_older_copy_of_the_trusted_devices_never_replaces_a_newer_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("devices.json");
-        let mut trust = TrustStore::load(Some(path.clone()));
-        trust.issue(&device("a"), PHONE);
-        let older = trust.pending_save().unwrap();
-        trust.issue(&device("b"), PHONE);
-        let newer = trust.pending_save().unwrap();
-        let written = Mutex::new(0);
-        newer.write(&written);
-        older.write(&written);
-        let saved = TrustStore::load(Some(path));
-        assert!(saved.contains("a") && saved.contains("b"));
     }
 
     #[test]
@@ -666,12 +782,70 @@ mod tests {
         let mut trust = TrustStore::load(Some(dir.path().join("blocked/devices.json")));
         trust.issue(&device("a"), PHONE);
         let save = trust.pending_save().unwrap();
-        let revision = save.revision();
-        assert!(!save.write(&Mutex::new(0)));
-        assert!(!trust.unsaved(), "handed out, so not offered twice at once");
-        trust.save_failed(revision);
+        assert!(!save.write());
+        trust.save_finished(save, false);
         assert!(trust.unsaved());
-        assert_eq!(trust.pending_save().map(|s| s.revision()), Some(revision));
+        assert!(trust.pending_save().is_some());
+    }
+
+    #[test]
+    fn changes_made_during_a_write_are_written_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let mut trust = TrustStore::load(Some(path.clone()));
+        trust.issue(&device("a"), PHONE);
+        let first = trust.pending_save().unwrap();
+        trust.issue(&device("b"), PHONE);
+        trust.remove("a");
+        assert!(first.write());
+        trust.save_finished(first, true);
+        assert!(trust.unsaved());
+        let second = trust.pending_save().unwrap();
+        assert!(second.write());
+        trust.save_finished(second, true);
+        assert!(!trust.unsaved());
+        let saved = TrustStore::load(Some(path));
+        assert!(saved.contains("b") && !saved.contains("a"));
+    }
+
+    #[test]
+    fn settings_from_before_a_removal_never_pass_for_new_ones() {
+        let mut trust = TrustStore::load(None);
+        trust.issue(&device("a"), PHONE);
+        let first = trust.settings_key("a").unwrap();
+        trust.issue(&device("a"), PHONE);
+        assert_eq!(trust.settings_key("a").unwrap(), first, "pairing again without a removal keeps them");
+        assert_eq!(trust.remove("a"), Some(first.clone()));
+        assert!(!trust.wanted().settings(&first, || Some("a".into())));
+        trust.issue(&device("a"), PHONE);
+        let second = trust.settings_key("a").unwrap();
+        assert_ne!(second, first);
+        assert!(trust.wanted().settings(&second, || Some("a".into())));
+        assert!(!trust.wanted().settings(&first, || Some("a".into())));
+        assert_eq!(trust.clear(), std::slice::from_ref(&second));
+        assert!(!trust.wanted().settings(&second, || None));
+    }
+
+    #[test]
+    fn devices_paired_by_an_older_version_keep_their_settings_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        // As version 1.2.1 wrote it.
+        let file = json!({"version": 1, "devices": [{
+            "id": "old", "name": "Old", "model": "iPhone", "pairedAt": 1, "lastSeen": 2,
+            "lastAddress": "10.0.0.2", "displayAllowed": true, "tokenHash": hash_token("token"),
+        }]});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let mut trust = TrustStore::load(Some(path));
+        assert!(trust.intact() && trust.verify(&device("old"), "token", PHONE).is_some());
+        assert_eq!(trust.settings_key("old").unwrap(), prefs::key_of_id("old"));
+        trust.issue(&device("old"), PHONE);
+        assert_eq!(trust.settings_key("old").unwrap(), prefs::key_of_id("old"));
+        trust.remove("old");
+        trust.issue(&device("old"), PHONE);
+        assert_ne!(trust.settings_key("old").unwrap(), prefs::key_of_id("old"));
+        trust.devices[0].settings = Some("../deck".into());
+        assert_eq!(trust.settings_key("old").unwrap(), prefs::key_of_id("old"), "never leads out of the folder");
     }
 
     #[test]
@@ -681,37 +855,24 @@ mod tests {
         let mut trust = TrustStore::load(Some(path.clone()));
         trust.issue(&device("a"), PHONE);
         let save = trust.pending_save().unwrap();
-        assert!(save.write(&Mutex::new(0)));
+        assert!(save.write());
         assert!(!save_of(&mut trust, |t| t.issue(&device("b"), PHONE)).delete_if_empty(), "others are still paired");
         assert!(path.exists());
         assert!(save_of(&mut trust, |t| t.clear()).delete_if_empty());
         assert!(!path.exists());
+
+        // After a damaged list, it also says what has been removed since.
+        std::fs::write(store::quarantined(&path), b"{").unwrap();
+        let mut trust = TrustStore::load(Some(path.clone()));
+        trust.issue(&device("a"), PHONE);
+        assert!(save_of(&mut trust, |_| ()).write());
+        assert!(!save_of(&mut trust, |t| t.remove("a")).delete_if_empty());
+        assert!(path.exists());
     }
 
     fn save_of<T>(trust: &mut TrustStore, change: impl FnOnce(&mut TrustStore) -> T) -> TrustSave {
         change(trust);
         trust.pending_save().unwrap()
-    }
-
-    #[test]
-    fn a_newer_successful_write_settles_an_older_failed_revocation() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut trust = TrustStore::load(Some(dir.path().join("devices.json")));
-        trust.issue(&device("a"), PHONE);
-        let removal = save_of(&mut trust, |t| t.remove("a")).revision();
-        let newer = save_of(&mut trust, |t| t.issue(&device("b"), PHONE));
-        trust.save_succeeded(newer);
-        trust.save_failed(removal);
-        assert!(!trust.revocation_failed());
-
-        let older = save_of(&mut trust, |t| t.rename("b", "Kitchen"));
-        let removal = save_of(&mut trust, |t| t.remove("b"));
-        trust.save_failed(removal.revision());
-        assert!(trust.revocation_failed());
-        trust.save_succeeded(older);
-        assert!(trust.revocation_failed(), "that write didn't include it");
-        trust.save_succeeded(removal);
-        assert!(!trust.revocation_failed());
     }
 
     /// Makes `change` to a full list on disk that allows screen mirroring for
@@ -725,11 +886,15 @@ mod tests {
             trust.issue(&device(&n.to_string()), PHONE);
         }
         let saved = trust.pending_save().unwrap();
-        trust.save_succeeded(saved);
-        let revision = save_of(&mut trust, change).revision();
+        trust.save_finished(saved, true);
+        let save = save_of(&mut trust, change);
         assert!(!trust.revocation_failed(), "nothing has failed yet");
-        trust.save_failed(revision);
-        trust.revocation_failed()
+        trust.save_finished(save, false);
+        let left = trust.revocation_failed();
+        let retry = trust.pending_save().unwrap();
+        trust.save_finished(retry, true);
+        assert!(!trust.revocation_failed(), "settled once it is written");
+        left
     }
 
     #[test]
@@ -787,7 +952,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), file);
         trust.clear();
         assert!(trust.intact(), "explicitly forgetting all devices resets the list");
-        trust.pending_save().unwrap().write(&Mutex::new(0));
+        trust.pending_save().unwrap().write();
         assert!(TrustStore::load(Some(path)).intact());
     }
 

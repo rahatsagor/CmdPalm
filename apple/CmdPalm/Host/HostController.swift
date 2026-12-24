@@ -59,6 +59,9 @@ final class HostController {
     /// Starts, stops and restarts run one after another, so two quick
     /// restarts can't interleave and leave the server on an old setting.
     @ObservationIgnored private var lifecycle: Task<Void, Never>?
+    /// Changes to paired devices run in order, off the main thread as they
+    /// write to disk, and don't wait for a restart in `lifecycle`.
+    @ObservationIgnored private let deviceChanges = DispatchQueue(label: "app.cmdpalm.device-changes", qos: .userInitiated)
     /// The stop half of a restart reports Stopped; the server isn't off.
     @ObservationIgnored private var pendingRestarts = 0
     @ObservationIgnored private let network = NWPathMonitor()
@@ -188,6 +191,9 @@ final class HostController {
     /// the app quits.
     func shutdown() {
         network.cancel()
+        // A device removed right before quitting must not come back. This
+        // can't deadlock: device changes only reach the main thread async.
+        deviceChanges.sync {}
         host.stop()
         bridge.pasteboard.endPendingPastes()
     }
@@ -245,32 +251,37 @@ final class HostController {
         host.disconnect(session: device.session)
     }
 
+    private func changeDevices(_ change: @escaping @Sendable (CoreHost) -> Void) {
+        let host = host!
+        deviceChanges.async { change(host) }
+    }
+
     func forget(_ device: TrustedDevice) {
-        enqueue { host in host.forgetDevice(id: device.id) }
+        changeDevices { host in host.forgetDevice(id: device.id) }
     }
 
     func forgetAllDevices() {
-        enqueue { host in host.forgetAllDevices() }
+        changeDevices { host in host.forgetAllDevices() }
     }
 
     func retryRemovals() {
-        enqueue { host in host.retryUnsaved() }
+        changeDevices { host in host.retryUnsaved() }
     }
 
     func setDisplayAllowed(_ id: String, allowed: Bool) {
         guard !allowed || allowsGrant() else { return }
-        enqueue { host in host.setDisplayAllowed(id: id, allowed: allowed) }
+        changeDevices { host in host.setDisplayAllowed(id: id, allowed: allowed) }
     }
 
     func setTemporaryDisplayAllowed(_ session: UInt64, allowed: Bool) {
         guard !allowed || allowsGrant() else { return }
-        enqueue { host in host.setSessionDisplayAllowed(session: session, allowed: allowed) }
+        changeDevices { host in host.setSessionDisplayAllowed(session: session, allowed: allowed) }
     }
 
     func rename(_ device: TrustedDevice, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != device.name else { return }
-        enqueue { host in host.renameDevice(id: device.id, name: name) }
+        changeDevices { host in host.renameDevice(id: device.id, name: name) }
     }
 
     func deckJSON() -> String { host.deckJson() }
@@ -347,8 +358,8 @@ final class HostController {
     private func devicesDidChange() {
         trusted = host.trustedDevices()
         hasDeviceData = host.hasDeviceData()
-        // Removing everything also resets a list that couldn't be read.
-        if !hasDeviceData, notice?.contains("paired devices") == true { notice = nil }
+        // The list could be read after all, or was reset by removing everything.
+        if !trusted.isEmpty || !hasDeviceData, notice?.contains("paired devices") == true { notice = nil }
     }
 
     private func removeApproval(_ id: UInt64) {
