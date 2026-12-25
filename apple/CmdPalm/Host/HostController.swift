@@ -18,6 +18,11 @@ final class HostController {
     private(set) var pairingExpiry = Date.distantPast
     private(set) var connected: [ConnectedDevice] = []
     private(set) var trusted: [TrustedDevice] = []
+    /// Whether anything about devices is kept on this Mac. After the device
+    /// list was damaged there can be, with no paired devices to show.
+    private(set) var hasDeviceData = false
+    /// Set while something about device data can't be read, saved or deleted. The core retries.
+    private(set) var deviceDataIssue: DeviceDataIssue?
     private(set) var deckSummary = DeckSummary(pages: 0, buttons: 0)
     private(set) var approvals: [ApprovalRequest] = [] {
         didSet {
@@ -54,6 +59,9 @@ final class HostController {
     /// Starts, stops and restarts run one after another, so two quick
     /// restarts can't interleave and leave the server on an old setting.
     @ObservationIgnored private var lifecycle: Task<Void, Never>?
+    /// Changes to paired devices run in order, off the main thread as they
+    /// write to disk, and don't wait for a restart in `lifecycle`.
+    @ObservationIgnored private let deviceChanges = DispatchQueue(label: "app.cmdpalm.device-changes", qos: .userInitiated)
     /// The stop half of a restart reports Stopped; the server isn't off.
     @ObservationIgnored private var pendingRestarts = 0
     @ObservationIgnored private let network = NWPathMonitor()
@@ -103,7 +111,7 @@ final class HostController {
         permissions.onChange = { [weak self] in self?.permissionsChanged() }
         observeSystem()
         volume.start()
-        trusted = host.trustedDevices()
+        devicesDidChange()
         deckSummary = host.deckSummary()
     }
 
@@ -183,6 +191,9 @@ final class HostController {
     /// the app quits.
     func shutdown() {
         network.cancel()
+        // A device removed right before quitting must not come back. This
+        // can't deadlock: device changes only reach the main thread async.
+        deviceChanges.sync {}
         host.stop()
         bridge.pasteboard.endPendingPastes()
     }
@@ -240,28 +251,37 @@ final class HostController {
         host.disconnect(session: device.session)
     }
 
+    private func changeDevices(_ change: @escaping @Sendable (CoreHost) -> Void) {
+        let host = host!
+        deviceChanges.async { change(host) }
+    }
+
     func forget(_ device: TrustedDevice) {
-        enqueue { host in host.forgetDevice(id: device.id) }
+        changeDevices { host in host.forgetDevice(id: device.id) }
     }
 
     func forgetAllDevices() {
-        enqueue { host in host.forgetAllDevices() }
+        changeDevices { host in host.forgetAllDevices() }
+    }
+
+    func retryDeviceData() {
+        changeDevices { host in host.retryUnsaved() }
     }
 
     func setDisplayAllowed(_ id: String, allowed: Bool) {
         guard !allowed || allowsGrant() else { return }
-        enqueue { host in host.setDisplayAllowed(id: id, allowed: allowed) }
+        changeDevices { host in host.setDisplayAllowed(id: id, allowed: allowed) }
     }
 
     func setTemporaryDisplayAllowed(_ session: UInt64, allowed: Bool) {
         guard !allowed || allowsGrant() else { return }
-        enqueue { host in host.setSessionDisplayAllowed(session: session, allowed: allowed) }
+        changeDevices { host in host.setSessionDisplayAllowed(session: session, allowed: allowed) }
     }
 
     func rename(_ device: TrustedDevice, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != device.name else { return }
-        enqueue { host in host.renameDevice(id: device.id, name: name) }
+        changeDevices { host in host.renameDevice(id: device.id, name: name) }
     }
 
     func deckJSON() -> String { host.deckJson() }
@@ -306,7 +326,7 @@ final class HostController {
             // People change key repeat in System Settings while connected.
             sendInputTiming()
         case .devicesChanged:
-            trusted = host.trustedDevices()
+            devicesDidChange()
             connected = host.connectedDevices()
         case .deckChanged:
             deckSummary = host.deckSummary()
@@ -325,11 +345,21 @@ final class HostController {
             onApprovalsChanged?()
         case let .paired(name):
             lastPaired = name
-            trusted = host.trustedDevices()
+            devicesDidChange()
             refreshPairing()
         case let .notice(message):
             notice = message
+        case let .deviceDataIssueChanged(issue):
+            deviceDataIssue = issue
+            devicesDidChange()
         }
+    }
+
+    private func devicesDidChange() {
+        trusted = host.trustedDevices()
+        hasDeviceData = host.hasDeviceData()
+        // The list could be read after all, or was reset by removing everything.
+        if !trusted.isEmpty || !hasDeviceData, notice?.contains("paired devices") == true { notice = nil }
     }
 
     private func removeApproval(_ id: UInt64) {

@@ -698,6 +698,12 @@ pub enum ServerMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<u64>,
     },
+    /// This device's own settings, sent when the Mac has newer ones than the
+    /// device knows of.
+    SettingsRestored {
+        #[serde(flatten)]
+        saved: SavedSettings,
+    },
     Bye {
         reason: String,
         /// The Mac is only restarting its server, so the device should come

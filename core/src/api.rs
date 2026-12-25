@@ -161,6 +161,23 @@ pub enum HostEvent {
     Notice {
         message: String,
     },
+    /// Something about the data kept for devices can't be read, saved or
+    /// deleted. CmdPalm keeps trying. None once it all worked.
+    DeviceDataIssueChanged {
+        issue: Option<DeviceDataIssue>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DeviceDataIssue {
+    /// Access taken from a device is blocked now, but would come back when
+    /// CmdPalm reopens.
+    NotSaved,
+    /// Settings of paired devices are there but can't be opened, so newer ones
+    /// aren't saved either.
+    SettingsUnread,
+    /// Removed devices have no access, but some of their files are still here.
+    FilesLeft,
 }
 
 /// Actions that need AppKit or other system services.

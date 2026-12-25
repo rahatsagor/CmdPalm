@@ -11,12 +11,15 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::{
-    DeckSummary, DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand, WindowDisplayList,
+    DeckSummary, DeviceDataIssue, DisplayCommand, HostConfig, HostDelegate, HostEvent, LinkHost, NativeCommand,
+    WindowDisplayList,
 };
 use crate::host::{CoreHost, Shared};
 use crate::input::{DisplayAction, DisplayPoint, EventSink, InputEngine, SharedRecorder, Synth};
 use crate::keycodes::{KEY_C, KEY_COMMAND, KEY_Q, KEY_RETURN, KEY_RIGHT_COMMAND, KEY_V, flags, mods};
 use crate::protocol::{AppEntry, AppOp, MouseButton};
+
+mod device_data;
 
 type VoiceCallback = Box<dyn Fn(u64, Option<u32>) + Send>;
 
@@ -181,6 +184,24 @@ impl EventSink for Paced {
     }
 }
 
+fn test_config() -> HostConfig {
+    HostConfig {
+        port: 0,
+        data_dir: String::new(),
+        web_root: String::new(),
+        host_name: "Test.local".into(),
+        computer_name: "Test Mac".into(),
+        app_version: "1.0.0".into(),
+        link_host: LinkHost::HostName,
+        allow_local_proxy: false,
+        allow_pin: true,
+        allow_approval: true,
+        allow_shell: false,
+        voice_available: true,
+        display_enabled: false,
+    }
+}
+
 fn fixture() -> Fixture {
     fixture_with(false)
 }
@@ -193,19 +214,9 @@ fn fixture_with(paced: bool) -> Fixture {
     std::fs::write(web.join("assets/app-1234.js"), "console.log(1)").unwrap();
     std::fs::write(web.join("assets/app-1234.js.gz"), b"compressed fixture bytes").unwrap();
     let config = HostConfig {
-        port: 0,
         data_dir: dir.path().join("data").to_string_lossy().into(),
         web_root: web.to_string_lossy().into(),
-        host_name: "Test.local".into(),
-        computer_name: "Test Mac".into(),
-        app_version: "1.0.0".into(),
-        link_host: LinkHost::HostName,
-        allow_local_proxy: false,
-        allow_pin: true,
-        allow_approval: true,
-        allow_shell: false,
-        voice_available: true,
-        display_enabled: false,
+        ..test_config()
     };
     let recorder = SharedRecorder::default();
     let sink = recorder.clone();
@@ -278,6 +289,1201 @@ fn an_unreadable_device_list_preserves_tokens_and_refuses_to_overwrite_the_file(
     assert!(path.is_dir(), "a remembered pairing must not replace an unreadable list");
     assert_eq!(f.host.pairing_info().pin, pin, "refused pairing must not consume the PIN");
     assert!(f.host.trusted_devices().is_empty());
+}
+
+/// A data folder that outlives CmdPalm. Each launch opens CmdPalm on it again.
+struct SavedData {
+    data: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+struct Launch {
+    f: Fixture,
+    shared: Arc<Shared>,
+    host: CoreHost,
+    delegate: Arc<MockDelegate>,
+    port: u16,
+    warned: bool,
+}
+
+impl SavedData {
+    fn empty() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        Self { data: dir.path().join("data"), _dir: dir }
+    }
+
+    /// A damaged device list, with settings for a phone (1) and a tablet (2).
+    fn damaged() -> Self {
+        let saved_data = Self::empty();
+        let data = &saved_data.data;
+        std::fs::create_dir_all(data.join("settings")).unwrap();
+        for (id, mark) in [("phone", 1), ("tablet", 2)] {
+            let file = json!({"version": 1, "id": id, "settings": {"mark": mark}, "updatedAt": 5});
+            let name = format!("{}.json", crate::prefs::key_of_id(id));
+            std::fs::write(data.join("settings").join(name), file.to_string()).unwrap();
+        }
+        std::fs::write(data.join("devices.json"), br#"{"version":1,"devices":[{"trunc"#).unwrap();
+        saved_data
+    }
+
+    fn launch(&self) -> Launch {
+        let f = fixture();
+        let config = HostConfig { data_dir: self.data.to_string_lossy().into(), ..f.config.clone() };
+        let recorder = SharedRecorder::default();
+        let sink = recorder.clone();
+        let engine = InputEngine::spawn(move || sink, Box::new(|_| {}));
+        let delegate = Arc::new(MockDelegate { posted: recorder, ..MockDelegate::default() });
+        let shared = Arc::new(Shared::new(config, delegate.clone(), &engine, Box::new(|| true)));
+        let host = CoreHost::with_shared(shared.clone(), Some(engine));
+        let port = host.start().unwrap();
+        let warned = delegate
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, HostEvent::Notice { message } if message.contains("paired devices")));
+        Launch { f, shared, host, delegate, port, warned }
+    }
+
+    fn saved_settings(&self) -> usize {
+        std::fs::read_dir(self.data.join("settings")).unwrap().count()
+    }
+
+    /// While locked, nothing directly inside `folder` can be saved or deleted.
+    fn lock(&self, folder: &str, locked: bool) {
+        self.set_mode(folder, if locked { 0o500 } else { 0o700 });
+    }
+
+    fn set_mode(&self, folder: &str, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(self.data.join(folder), std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// The names and contents of the files in the settings folder.
+    fn settings_files(&self) -> std::collections::BTreeMap<String, String> {
+        let files = std::fs::read_dir(self.data.join("settings")).unwrap().map(|f| f.unwrap());
+        files.map(|f| (f.file_name().into_string().unwrap(), std::fs::read_to_string(f.path()).unwrap())).collect()
+    }
+
+    /// Settings for a phone (1) and a tablet (2), both damaged and set aside
+    /// by a launch that both devices were paired on.
+    fn with_damaged_settings() -> Self {
+        let data = Self::empty();
+        let launch = data.launch();
+        for (device, mark) in [("phone", 1), ("tablet", 2)] {
+            launch.pair(device);
+            launch.save_settings(device, mark, 5);
+        }
+        launch.host.stop();
+        for (name, text) in data.settings_files() {
+            std::fs::write(data.data.join("settings").join(name), &text[..text.len() - 3]).unwrap();
+        }
+        data.launch().host.stop();
+        assert!(data.settings_files().keys().all(|name| name.ends_with(".json.corrupt")));
+        data
+    }
+
+    fn quarantined(&self) -> bool {
+        self.data.join("devices.json.corrupt").exists()
+    }
+}
+
+impl Launch {
+    /// Pairs `device` and returns the mark in the settings it gets back.
+    fn pair(&self, device: &str) -> Value {
+        self.connect_paired(device).1["settings"]["settings"]["mark"].clone()
+    }
+
+    /// Pairs `device`, leaving it connected.
+    fn connect_paired(&self, device: &str) -> (Client, Value) {
+        self.host.set_pin_shown(true);
+        self.f.rt.block_on(async {
+            let mut ws = connect(self.port).await;
+            send(&mut ws, hello(device, json!({"method":"pin", "pin":self.host.pairing_info().pin}))).await;
+            let welcome = recv_kind(&mut ws, "welcome").await;
+            (ws, welcome)
+        })
+    }
+
+    fn accepts(&self, device: &str, token: &Value) -> bool {
+        self.f.rt.block_on(async {
+            let mut ws = connect(self.port).await;
+            send(&mut ws, hello(device, json!({"method":"token", "token":token}))).await;
+            loop {
+                match recv(&mut ws).await["t"].as_str().unwrap() {
+                    "welcome" => return true,
+                    "denied" => return false,
+                    _ => {}
+                }
+            }
+        })
+    }
+
+    fn save_settings(&self, device: &str, mark: u32, updated_at: u64) {
+        let saved = crate::prefs::SavedSettings { settings: json!({"mark": mark}), updated_at };
+        assert!(self.shared.save_device_settings(device, saved).unwrap());
+    }
+
+    /// The unfinished removal the Mac was last told about.
+    fn issue(&self) -> Option<DeviceDataIssue> {
+        let events = self.delegate.events.lock().unwrap();
+        events
+            .iter()
+            .rev()
+            .find_map(|e| if let HostEvent::DeviceDataIssueChanged { issue } = e { Some(*issue) } else { None })
+            .flatten()
+    }
+
+    fn resolves_by_itself(&self) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while self.issue().is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.issue().is_none()
+    }
+}
+
+#[test]
+fn a_removal_that_cannot_be_saved_blocks_the_device_and_warns_until_it_is() {
+    for all in [false, true] {
+        let data = SavedData::empty();
+        let first = data.launch();
+        let tablet = first.connect_paired("tablet").1["token"].clone();
+        let (mut ws, welcome) = first.connect_paired("phone");
+        let phone = welcome["token"].clone();
+
+        data.lock("", true);
+        if all {
+            first.host.forget_all_devices();
+        } else {
+            first.host.forget_device("phone".into());
+        }
+        assert_eq!(first.issue(), Some(DeviceDataIssue::NotSaved), "never looks like it worked");
+        assert!(first.host.has_device_data());
+        first.f.rt.block_on(recv_kind(&mut ws, "bye"));
+        assert!(!first.accepts("phone", &phone), "blocked at once all the same");
+        assert_eq!(first.accepts("tablet", &tablet), !all);
+        // Quitting tries once more. Here that fails too, which is why the
+        // warning says the device could come back.
+        first.host.stop();
+        assert_eq!(first.issue(), Some(DeviceDataIssue::NotSaved));
+        let second = data.launch();
+        assert!(second.accepts("phone", &phone));
+
+        if all {
+            second.host.forget_all_devices();
+        } else {
+            second.host.forget_device("phone".into());
+        }
+        assert_eq!(second.issue(), Some(DeviceDataIssue::NotSaved));
+        data.lock("", false);
+        assert!(second.resolves_by_itself(), "retried without being asked, and the warning goes");
+        assert_eq!(second.host.has_device_data(), !all);
+        second.host.stop();
+
+        let third = data.launch();
+        assert_eq!(third.issue(), None);
+        assert!(!third.accepts("phone", &phone), "still removed after a restart");
+        assert_eq!(third.accepts("tablet", &tablet), !all);
+        third.host.stop();
+    }
+}
+
+#[test]
+fn stopping_saves_a_removal_that_failed_earlier() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let phone = first.connect_paired("phone").1["token"].clone();
+    data.lock("", true);
+    first.host.forget_device("phone".into());
+    data.lock("", false);
+    first.host.stop();
+    assert_eq!(first.issue(), None);
+    let second = data.launch();
+    assert!(!second.accepts("phone", &phone));
+    second.host.stop();
+}
+
+#[test]
+fn turning_off_screen_mirroring_warns_when_it_cannot_be_saved() {
+    let data = SavedData::empty();
+    let launch = data.launch();
+    launch.pair("phone");
+    launch.host.set_display_allowed("phone".into(), true);
+    data.lock("", true);
+    launch.host.set_display_allowed("phone".into(), false);
+    assert_eq!(launch.issue(), Some(DeviceDataIssue::NotSaved));
+    data.lock("", false);
+    launch.host.retry_unsaved();
+    assert_eq!(launch.issue(), None);
+    launch.host.stop();
+    let next = data.launch();
+    assert!(!next.host.trusted_devices()[0].display_allowed);
+    next.host.stop();
+}
+
+#[test]
+fn failing_to_save_a_new_pairing_is_not_reported_as_a_removal() {
+    let data = SavedData::empty();
+    let launch = data.launch();
+    launch.pair("tablet");
+    data.lock("", true);
+    launch.pair("phone");
+    launch.host.rename_device("tablet".into(), "Kitchen".into());
+    assert!(launch.shared.unsaved());
+    assert_eq!(launch.issue(), None);
+    data.lock("", false);
+    launch.host.stop();
+}
+
+#[test]
+fn settings_of_a_removed_device_that_cannot_be_deleted_are_retried() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let phone = first.connect_paired("phone").1["token"].clone();
+    first.save_settings("phone", 1, 5);
+    data.lock("settings", true);
+    first.host.forget_device("phone".into());
+    assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft));
+    assert!(first.host.has_device_data(), "Remove All stays on offer");
+    assert!(!first.accepts("phone", &phone));
+    first.host.stop();
+    assert_eq!(data.saved_settings(), 1);
+
+    // The next launch finds the file, can't delete it either, and says so.
+    let second = data.launch();
+    assert_eq!(second.issue(), Some(DeviceDataIssue::FilesLeft));
+    assert!(second.pair("phone").is_null(), "pairing again never brings removed settings back");
+    data.lock("settings", false);
+    second.save_settings("phone", 2, 6);
+    second.host.retry_unsaved();
+    assert_eq!(second.issue(), None);
+    assert_eq!(data.saved_settings(), 1, "the retry leaves the new settings alone");
+    second.host.stop();
+
+    let third = data.launch();
+    assert_eq!(third.pair("phone"), 2);
+    third.host.forget_all_devices();
+    assert_eq!(third.issue(), None);
+    assert!(!third.host.has_device_data());
+    assert_eq!(data.saved_settings(), 0);
+    third.host.stop();
+}
+
+#[test]
+fn a_damaged_list_that_cannot_be_deleted_is_retried() {
+    let damaged = SavedData::damaged();
+    let launch = damaged.launch();
+    damaged.lock("", true);
+    launch.host.forget_all_devices();
+    assert_eq!(launch.issue(), Some(DeviceDataIssue::FilesLeft));
+    assert!(launch.host.has_device_data());
+    assert!(damaged.quarantined());
+    damaged.lock("", false);
+    assert!(launch.resolves_by_itself());
+    assert!(!damaged.quarantined());
+    assert!(!launch.host.has_device_data());
+    launch.host.stop();
+}
+
+#[test]
+fn a_damaged_device_list_never_takes_saved_settings_with_it() {
+    let damaged = SavedData::damaged();
+    let first = damaged.launch();
+    assert!(first.warned, "the person at the Mac is told");
+    first.host.stop();
+
+    // The damaged file was set aside, so this launch finds no list at all.
+    let second = damaged.launch();
+    assert!(!second.warned);
+    assert_eq!(second.pair("phone"), 1);
+    second.host.stop();
+
+    // Now the list loads, but the tablet hasn't been paired again yet.
+    let third = damaged.launch();
+    assert_eq!(third.pair("tablet"), 2);
+    third.host.stop();
+}
+
+#[test]
+fn after_a_damaged_list_only_devices_it_may_have_named_keep_their_settings() {
+    let damaged = SavedData::damaged();
+    damaged.launch().host.stop();
+    let second = damaged.launch();
+    assert_eq!(second.pair("phone"), 1);
+    // Enough new devices to push the phone off the list.
+    for n in 0..64 {
+        let device =
+            serde_json::from_value(json!({"id": format!("new-{n}"), "name": "New", "model": "iPhone"})).unwrap();
+        second.shared.state().trust.issue(&device, "192.168.1.9".parse().unwrap());
+    }
+    assert!(!second.shared.state().trust.contains("phone"));
+    second.shared.save_trust();
+    second.host.stop();
+
+    let third = damaged.launch();
+    assert!(damaged.quarantined(), "cleaning up doesn't wait for the damaged list to go");
+    let left = damaged.settings_files();
+    assert!(!left.values().any(|text| text.contains("phone")), "known to be gone since");
+    assert!(left.values().any(|text| text.contains("tablet")), "may have been on the damaged list");
+    assert_eq!(damaged.saved_settings(), 1);
+    third.host.stop();
+}
+
+#[test]
+fn everything_kept_after_a_damaged_list_can_be_forgotten_without_pairing_first() {
+    // On the launch that finds the damage, and on the one after it.
+    for launches_before in [0, 1] {
+        let damaged = SavedData::damaged();
+        for _ in 0..launches_before {
+            damaged.launch().host.stop();
+        }
+        let launch = damaged.launch();
+        assert!(launch.host.trusted_devices().is_empty());
+        assert!(launch.host.has_device_data(), "so the Mac offers to remove it");
+
+        launch.host.forget_all_devices();
+        assert!(!launch.host.has_device_data());
+        assert_eq!(damaged.saved_settings(), 0);
+        assert!(!damaged.quarantined());
+        assert!(launch.pair("phone").is_null(), "pairing works again at once, starting afresh");
+        launch.host.stop();
+
+        let next = damaged.launch();
+        assert!(!next.warned);
+        assert_eq!(next.host.trusted_devices().len(), 1);
+        next.host.stop();
+    }
+}
+
+#[test]
+fn pairing_again_warns_when_the_old_access_is_still_saved() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.host.set_display_allowed("phone".into(), true);
+    data.lock("", true);
+    first.pair("phone");
+    assert!(!first.host.trusted_devices()[0].display_allowed);
+    first.host.retry_unsaved();
+    let issue = first.issue();
+    first.host.stop();
+    data.lock("", false);
+    let second = data.launch();
+    let allowed = second.host.trusted_devices()[0].display_allowed;
+    second.host.stop();
+    assert_eq!(issue, Some(DeviceDataIssue::NotSaved), "mirroring allowed on restart: {allowed}");
+}
+
+#[test]
+fn settings_removed_before_pairing_again_stay_removed_after_a_restart() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.save_settings("phone", 42, 5);
+    data.lock("settings", true);
+    first.host.forget_device("phone".into());
+    assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft));
+    assert!(first.pair("phone").is_null());
+    first.host.stop();
+    data.lock("settings", false);
+    let second = data.launch();
+    let issue = second.issue();
+    let mark = second.pair("phone");
+    second.host.stop();
+    assert!(mark.is_null(), "deleted settings restored: {mark}, warning: {issue:?}");
+}
+
+#[test]
+fn settings_that_cannot_be_deleted_are_erased_and_cleaned_up_later() {
+    // The device list may be damaged by the time CmdPalm opens again.
+    for damage_list in [false, true] {
+        let data = SavedData::empty();
+        let first = data.launch();
+        for (device, mark) in [("phone", 42), ("tablet", 7)] {
+            first.pair(device);
+            first.save_settings(device, mark, 5);
+        }
+        data.lock("settings", true);
+        first.host.forget_device("phone".into());
+        first.host.stop();
+        let kept = |text: &str| {
+            let files = std::fs::read_dir(data.data.join("settings")).unwrap();
+            files.filter(|f| std::fs::read_to_string(f.as_ref().unwrap().path()).unwrap().contains(text)).count()
+        };
+        assert_eq!((kept("42"), kept("7"), data.saved_settings()), (0, 1, 2), "erased, though the file is stuck");
+        if damage_list {
+            std::fs::write(data.data.join("devices.json"), b"{").unwrap();
+        }
+
+        let second = data.launch();
+        assert_eq!(second.issue(), Some(DeviceDataIssue::FilesLeft), "still stuck, and still says so");
+        data.lock("settings", false);
+        assert!(second.resolves_by_itself());
+        assert_eq!((kept("7"), data.saved_settings()), (1, 1), "only the removed device's file goes");
+        second.host.stop();
+    }
+}
+
+#[test]
+fn settings_saved_after_pairing_again_survive_a_restart() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.save_settings("phone", 1, 5);
+    data.lock("settings", true);
+    first.host.forget_device("phone".into());
+    first.pair("phone");
+    data.lock("settings", false);
+    // Older by the phone's clock than the removed ones, but they're gone.
+    first.save_settings("phone", 2, 4);
+    first.host.stop();
+    let second = data.launch();
+    assert_eq!(second.issue(), None);
+    assert_eq!(second.pair("phone"), 2);
+    second.host.stop();
+}
+
+#[test]
+fn a_discarded_damaged_list_no_longer_protects_settings() {
+    let data = SavedData::damaged();
+    let first = data.launch();
+    data.lock("", true);
+    first.host.forget_all_devices();
+    // This pairing can't be saved, though its settings can.
+    first.pair("phone");
+    first.save_settings("phone", 3, 6);
+    first.host.stop();
+    assert!(data.quarantined());
+
+    let second = data.launch();
+    assert_eq!(second.issue(), Some(DeviceDataIssue::FilesLeft));
+    assert_eq!(data.saved_settings(), 0, "the damaged list can't have named it");
+    data.lock("", false);
+    assert!(second.resolves_by_itself());
+    assert!(!data.quarantined());
+    assert!(!second.host.has_device_data());
+    second.host.stop();
+}
+
+#[test]
+fn deleting_a_damaged_list_resumes_after_a_restart() {
+    let data = SavedData::damaged();
+    let first = data.launch();
+    data.lock("", true);
+    first.host.forget_all_devices();
+    assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft));
+    first.host.stop();
+    data.lock("", false);
+    let second = data.launch();
+    let issue = second.issue();
+    second.host.retry_unsaved();
+    second.host.stop();
+    assert!(!data.quarantined(), "damaged file still present, warning: {issue:?}");
+}
+
+#[test]
+fn removing_a_device_deletes_only_its_own_damaged_settings() {
+    let data = SavedData::with_damaged_settings();
+    let settings = data.data.join("settings");
+    // Not CmdPalm's, however close the names are.
+    let others = ["notes.json", "notes.json.corrupt", "0123456789abcdef0123456789abcdef.txt", "x.json.1.2.tmp"];
+    for name in others {
+        std::fs::write(settings.join(name), "{mine").unwrap();
+    }
+    let launch = data.launch();
+    launch.host.forget_device("phone".into());
+    assert_eq!(launch.issue(), None);
+    let mut left = data.settings_files();
+    for name in others {
+        assert_eq!(left.remove(name).as_deref(), Some("{mine"), "{name}");
+    }
+    assert_eq!(left.len(), 1);
+    assert!(left.values().all(|text| text.contains("tablet")), "kept until it is removed too");
+
+    launch.host.forget_device("tablet".into());
+    assert_eq!(data.saved_settings(), others.len());
+    assert!(!launch.host.has_device_data(), "other files aren't device data");
+    launch.host.stop();
+}
+
+#[test]
+fn damaged_settings_that_cannot_be_deleted_are_retried_after_a_restart() {
+    for all in [false, true] {
+        let data = SavedData::with_damaged_settings();
+        let first = data.launch();
+        data.lock("settings", true);
+        if all {
+            first.host.forget_all_devices();
+        } else {
+            first.host.forget_device("phone".into());
+        }
+        assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft));
+        assert!(first.host.has_device_data());
+        first.host.stop();
+        assert!(!data.settings_files().values().any(|text| text.contains("phone")), "erased meanwhile");
+
+        let second = data.launch();
+        assert_eq!(second.issue(), Some(DeviceDataIssue::FilesLeft));
+        data.lock("settings", false);
+        assert!(second.resolves_by_itself());
+        assert_eq!(data.saved_settings(), if all { 0 } else { 1 });
+        assert_eq!(second.host.has_device_data(), !all);
+        second.host.stop();
+    }
+}
+
+#[test]
+fn removing_everything_retries_settings_it_could_not_list() {
+    let data = SavedData::with_damaged_settings();
+    let first = data.launch();
+    first.save_settings("phone", 3, 6);
+    data.set_mode("settings", 0o300);
+    first.host.forget_all_devices();
+    assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft), "there may be files it doesn't know of");
+    assert!(first.host.has_device_data());
+    first.pair("phone");
+    first.save_settings("phone", 4, 7);
+    data.set_mode("settings", 0o700);
+    assert!(first.resolves_by_itself());
+    let left = data.settings_files();
+    assert_eq!(left.len(), 1);
+    assert!(left.values().all(|text| text.contains("phone") && text.contains('4')), "saved since, so kept");
+    first.host.stop();
+}
+
+#[test]
+fn copies_left_by_interrupted_saves_are_deleted_on_the_next_launch() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let phone = first.connect_paired("phone").1["token"].clone();
+    first.save_settings("phone", 1, 5);
+    first.host.stop();
+    let name = data.settings_files().into_keys().next().unwrap();
+    let left = [data.data.join("devices.json.123.4.tmp"), data.data.join("settings").join(format!("{name}.123.5.tmp"))];
+    for path in &left {
+        std::fs::write(path, "{\"half a sav").unwrap();
+    }
+    let second = data.launch();
+    assert!(left.iter().all(|path| !path.exists()));
+    assert_eq!(second.issue(), None);
+    assert!(second.accepts("phone", &phone));
+    assert_eq!(second.pair("phone"), 1);
+    second.host.stop();
+}
+
+#[test]
+fn remove_all_deletes_damaged_phone_settings() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.save_settings("phone", 42, 5);
+    first.host.stop();
+    let path = std::fs::read_dir(data.data.join("settings")).unwrap().next().unwrap().unwrap().path();
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.truncate(bytes.len() - 2);
+    std::fs::write(&path, bytes).unwrap();
+    let second = data.launch();
+    second.host.forget_all_devices();
+    let visible = second.host.has_device_data();
+    let warning = second.issue();
+    second.host.stop();
+    assert_eq!(data.saved_settings(), 0, "visible={visible} warning={warning:?}");
+}
+
+#[test]
+fn removing_everything_resumes_after_a_restart_when_it_could_not_list() {
+    let data = SavedData::with_damaged_settings();
+    let first = data.launch();
+    data.set_mode("settings", 0o300);
+    first.host.forget_all_devices();
+    assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft));
+    first.host.stop();
+    data.set_mode("settings", 0o700);
+    let second = data.launch();
+    second.host.retry_unsaved();
+    let issue = second.issue();
+    second.host.stop();
+    assert_eq!(data.saved_settings(), 0, "after restart and retry, issue={issue:?}");
+}
+
+#[test]
+fn removing_everything_spares_only_what_was_saved_since() {
+    let data = SavedData::with_damaged_settings();
+    let first = data.launch();
+    data.set_mode("settings", 0o300);
+    first.host.forget_all_devices();
+    assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft));
+    first.pair("phone");
+    first.save_settings("phone", 4, 7);
+    data.set_mode("settings", 0o700);
+    first.host.retry_unsaved();
+    let issue = first.issue();
+    let left = data.settings_files();
+    first.host.stop();
+    assert_eq!(left.len(), 1, "issue={issue:?}, remaining files: {:?}", left.keys());
+    assert!(left.keys().all(|f| f.ends_with(".json")));
+}
+
+#[test]
+fn a_list_that_becomes_readable_again_is_used_without_reopening() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let token = first.connect_paired("phone").1["token"].clone();
+    first.save_settings("phone", 4, 7);
+    first.connect_paired("tablet");
+    first.save_settings("tablet", 5, 7);
+    data.lock("settings", true);
+    // Erased where they are, which leaves the emptied file to delete later.
+    first.host.forget_device("tablet".into());
+    assert_eq!(first.issue(), Some(DeviceDataIssue::FilesLeft));
+    first.host.stop();
+
+    data.set_mode("", 0o000);
+    let second = data.launch();
+    assert!(second.warned);
+    assert_eq!(second.issue(), Some(DeviceDataIssue::FilesLeft), "can't tell, so it doesn't claim to be done");
+    assert!(second.host.trusted_devices().is_empty());
+    data.set_mode("", 0o700);
+    data.lock("settings", false);
+    assert!(second.resolves_by_itself());
+    assert_eq!(second.host.trusted_devices().len(), 1);
+    assert!(second.accepts("phone", &token));
+    assert_eq!(second.shared.settings_of("phone").unwrap().settings, json!({"mark": 4}));
+    assert_eq!(data.saved_settings(), 1);
+    second.host.stop();
+}
+
+#[test]
+fn removing_everything_while_the_list_is_unreadable_is_final() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    let token = first.connect_paired("phone").1["token"].clone();
+    first.save_settings("phone", 4, 7);
+    first.host.stop();
+
+    data.set_mode("", 0o000);
+    let second = data.launch();
+    second.host.forget_all_devices();
+    assert_eq!(second.issue(), Some(DeviceDataIssue::NotSaved), "the list may still let devices in");
+    data.set_mode("", 0o700);
+    assert!(second.resolves_by_itself());
+    assert!(!second.accepts("phone", &token), "reading the list again must not bring it back");
+    assert_eq!(data.saved_settings(), 0);
+    second.host.stop();
+    let third = data.launch();
+    assert!(!third.accepts("phone", &token));
+    assert!(!third.host.has_device_data());
+    third.host.stop();
+}
+
+/// Writes data as version 1.2.1 did: settings named after the device's ID,
+/// and nothing about them in the list.
+fn data_from_an_older_version() -> SavedData {
+    let data = SavedData::damaged();
+    let list = ["phone", "tablet"].map(|id| {
+        json!({
+            "id": id, "name": id, "model": "iPhone", "pairedAt": 1, "lastSeen": 2, "lastAddress": "10.0.0.2",
+            "displayAllowed": false,
+            // SHA-256 of "token".
+            "tokenHash": "3c469e9d6c5875d37a43f353d4f88e61fcf812c66eee3457465a40b0da4153e0",
+        })
+    });
+    std::fs::write(data.data.join("devices.json"), json!({"version": 1, "devices": list}).to_string()).unwrap();
+    data
+}
+
+#[test]
+fn removing_a_device_after_a_damaged_list_deletes_all_its_files() {
+    let data = SavedData::damaged();
+    data.launch().host.stop();
+    let first = data.launch();
+    first.pair("watch");
+    first.save_settings("watch", 7, 9);
+    first.host.stop();
+    for (name, text) in data.settings_files() {
+        if text.contains("watch") {
+            std::fs::write(data.data.join("settings").join(name), &text[..text.len() - 3]).unwrap();
+        }
+    }
+    let second = data.launch();
+    second.save_settings("watch", 8, 10);
+    let files = data.settings_files();
+    assert_eq!(files.values().filter(|text| text.contains("watch")).count(), 2, "a damaged copy and a new one");
+    second.host.forget_device("watch".into());
+    let left = data.settings_files();
+    assert!(!left.values().any(|text| text.contains("watch")), "{left:?}");
+    assert_eq!(left.len(), 2, "the phone and the tablet can still pair again");
+    second.host.stop();
+}
+
+#[test]
+fn a_device_found_in_two_files_gets_the_newest_and_leaves_neither() {
+    let data = SavedData::damaged();
+    let file = json!({"version": 1, "id": "phone", "settings": {"mark": 9}, "updatedAt": 3});
+    let name = format!("{}.json", crate::prefs::new_key());
+    std::fs::write(data.data.join("settings").join(name), file.to_string()).unwrap();
+    data.launch().host.stop();
+    let second = data.launch();
+    assert_eq!(second.pair("phone"), 1);
+    second.host.forget_device("phone".into());
+    let left = data.settings_files();
+    assert!(!left.values().any(|text| text.contains("phone")), "{left:?}");
+    assert_eq!(second.pair("phone"), Value::Null, "the older one doesn't take its place");
+    second.host.stop();
+}
+
+#[test]
+fn settings_found_after_a_device_paired_again_come_back() {
+    let data = SavedData::damaged();
+    data.launch().host.stop();
+    data.set_mode("settings", 0o000);
+    let second = data.launch();
+    assert_eq!(second.pair("phone"), Value::Null, "they can't be read yet");
+    second.host.stop();
+    data.set_mode("settings", 0o700);
+    let third = data.launch();
+    assert_eq!(third.pair("phone"), 1);
+    third.host.stop();
+    let fourth = data.launch();
+    assert_eq!(fourth.pair("phone"), 1, "and stay");
+    fourth.host.stop();
+}
+
+#[test]
+fn removing_a_device_deletes_its_settings_at_once_even_unlisted() {
+    for all in [false, true] {
+        let data = SavedData::empty();
+        let launch = data.launch();
+        launch.pair("phone");
+        launch.save_settings("phone", 1, 5);
+        data.set_mode("settings", 0o300);
+        if all {
+            launch.host.forget_all_devices();
+        } else {
+            launch.host.forget_device("phone".into());
+        }
+        let issue = launch.issue();
+        data.set_mode("settings", 0o700);
+        assert_eq!(data.saved_settings(), 0);
+        assert_eq!(issue, Some(DeviceDataIssue::FilesLeft), "there might be more");
+        launch.host.stop();
+    }
+}
+
+#[test]
+fn settings_that_could_not_be_read_are_not_replaced_by_older_ones() {
+    let data = SavedData::empty();
+    let first = data.launch();
+    first.pair("phone");
+    first.save_settings("phone", 42, 100);
+    first.host.stop();
+    data.set_mode("settings", 0o000);
+    let second = data.launch();
+    assert_eq!(second.host.trusted_devices().len(), 1);
+    assert_eq!(second.issue(), Some(DeviceDataIssue::SettingsUnread));
+    data.set_mode("settings", 0o700);
+    second.host.retry_unsaved();
+    assert_eq!(second.issue(), None);
+    assert_eq!(second.pair("phone"), 42);
+    let old = crate::prefs::SavedSettings { settings: json!({"mark": 7}), updated_at: 50 };
+    assert!(!second.shared.save_device_settings("phone", old).unwrap());
+    second.host.stop();
+    let third = data.launch();
+    assert_eq!(third.pair("phone"), 42);
+    third.host.stop();
+}
+
+/// Settings for a paired phone (42, from time 100) and a tablet (43), and the
+/// tokens of both.
+fn two_devices_with_settings() -> (SavedData, [Value; 2]) {
+    let data = SavedData::empty();
+    let launch = data.launch();
+    let tokens = ["phone", "tablet"].map(|id| launch.connect_paired(id).1["token"].clone());
+    launch.save_settings("phone", 42, 100);
+    launch.save_settings("tablet", 43, 100);
+    launch.host.stop();
+    (data, tokens)
+}
+
+impl SavedData {
+    /// Changes the permissions of the settings file that contains `text`.
+    fn set_file_mode(&self, text: &str, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let file = self.settings_files().into_iter().find(|(_, content)| content.contains(text)).unwrap().0;
+        let path = self.data.join("settings").join(file);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn fix_file_modes(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        for file in std::fs::read_dir(self.data.join("settings")).unwrap() {
+            std::fs::set_permissions(file.unwrap().path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_connected_phone_gets_settings_once_the_mac_can_read_them() {
+    let (data, [phone, _]) = two_devices_with_settings();
+    data.set_mode("settings", 0o000);
+    let launch = data.launch();
+    let save = |mark: u32, at: u32| json!({"t": "settingsSave", "settings": {"mark": mark}, "updatedAt": at});
+    launch.f.rt.block_on(async {
+        let mut ws = connect(launch.port).await;
+        send(&mut ws, hello("phone", json!({"method":"token", "token":phone}))).await;
+        assert!(recv_kind(&mut ws, "welcome").await["settings"].is_null());
+        for at in [50, 500] {
+            send(&mut ws, save(7, at)).await;
+            let refused = recv_kind(&mut ws, "notice").await;
+            assert_eq!((&refused["code"], &refused["level"]), (&json!("settings"), &json!("error")));
+        }
+        send(&mut ws, json!({"t": "settingsCopy", "from": "tablet", "id": 1})).await;
+        let notice = recv_kind(&mut ws, "notice").await;
+        assert_eq!(notice["message"], "The Mac can’t open those settings right now.");
+        // Nobody reconnects, saves or clicks Try Again.
+        data.set_mode("settings", 0o700);
+        let restored = recv_kind(&mut ws, "settingsRestored").await;
+        assert_eq!((&restored["settings"]["mark"], &restored["updatedAt"]), (&json!(42), &json!(100)));
+
+        send(&mut ws, save(7, 50)).await;
+        let kept = recv_kind(&mut ws, "settingsRestored").await;
+        assert_eq!(kept["settings"]["mark"], 42, "an older save is answered with what the Mac has");
+        send(&mut ws, save(8, 500)).await;
+        send(&mut ws, save(7, 60)).await;
+        assert_eq!(recv_kind(&mut ws, "settingsRestored").await["settings"]["mark"], 8, "a newer one is kept");
+    });
+    assert_eq!(launch.issue(), None);
+    launch.host.stop();
+    let next = data.launch();
+    assert_eq!(next.shared.settings_of("phone").unwrap().settings, json!({"mark": 8}));
+    next.host.stop();
+}
+
+#[test]
+fn reconnecting_or_saving_reads_settings_without_waiting_for_a_retry() {
+    for reconnect in [false, true] {
+        let (data, [phone, _]) = two_devices_with_settings();
+        data.set_mode("settings", 0o000);
+        let launch = data.launch();
+        data.set_mode("settings", 0o700);
+        if reconnect {
+            assert!(launch.accepts("phone", &phone));
+        } else {
+            let old = crate::prefs::SavedSettings { settings: json!({"mark": 7}), updated_at: 50 };
+            assert_eq!(launch.shared.save_device_settings("phone", old), Ok(false));
+        }
+        assert_eq!(launch.shared.settings_of("phone").unwrap().settings, json!({"mark": 42}));
+        assert_eq!(launch.shared.settings_of("tablet").unwrap().settings, json!({"mark": 43}));
+        assert_eq!(launch.issue(), None, "and the warning goes with it");
+        launch.host.stop();
+    }
+}
+
+#[test]
+fn one_unreadable_settings_file_only_holds_up_its_own_device() {
+    let (data, _) = two_devices_with_settings();
+    data.set_file_mode("42", 0o000);
+    let launch = data.launch();
+    let save = |id: &str, mark: u32, updated_at| {
+        let saved = crate::prefs::SavedSettings { settings: json!({"mark": mark}), updated_at };
+        launch.shared.save_device_settings(id, saved)
+    };
+    assert_eq!(launch.issue(), Some(DeviceDataIssue::SettingsUnread));
+    assert_eq!(save("phone", 7, 900), Err(crate::prefs::SettingsError::Unread), "though it could be replaced");
+    assert_eq!(save("tablet", 8, 900), Ok(true));
+    launch.host.retry_unsaved();
+    launch.host.retry_unsaved();
+    assert_eq!(launch.issue(), Some(DeviceDataIssue::SettingsUnread), "until it really can be read");
+    data.fix_file_modes();
+    assert!(launch.resolves_by_itself());
+    assert_eq!(launch.shared.settings_of("phone").unwrap().settings, json!({"mark": 42}));
+    assert_eq!(save("phone", 7, 900), Ok(true), "newer settings are welcome again");
+    launch.host.stop();
+}
+
+#[test]
+fn removing_a_device_whose_settings_cannot_be_read_is_final() {
+    for (all, folder) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (data, _) = two_devices_with_settings();
+        if folder {
+            data.set_mode("settings", 0o000);
+        } else {
+            data.set_file_mode("42", 0o000);
+        }
+        let launch = data.launch();
+        if all {
+            launch.host.forget_all_devices();
+        } else {
+            launch.host.forget_device("phone".into());
+        }
+        assert_eq!(launch.issue().is_some(), folder);
+        launch.pair("phone");
+        data.set_mode("settings", 0o700);
+        data.fix_file_modes();
+        launch.host.retry_unsaved();
+        assert_eq!(launch.issue(), None);
+        assert!(launch.shared.settings_of("phone").is_none());
+        assert_eq!(launch.shared.settings_of("tablet").is_none(), all);
+        assert_eq!(data.saved_settings(), usize::from(!all));
+        launch.host.stop();
+    }
+}
+
+#[test]
+fn settings_found_late_after_a_damaged_list_win_only_if_newer() {
+    for (updated_at, expected) in [(3, 1), (9, 7)] {
+        let data = SavedData::damaged();
+        data.launch().host.stop();
+        // Files can be opened and saved, but not found.
+        data.set_mode("settings", 0o300);
+        let launch = data.launch();
+        assert_eq!(launch.pair("phone"), Value::Null);
+        launch.save_settings("phone", 7, updated_at);
+        data.set_mode("settings", 0o700);
+        assert!(launch.resolves_by_itself());
+        assert_eq!(launch.shared.settings_of("phone").unwrap().settings, json!({"mark": expected}));
+        launch.host.stop();
+        let next = data.launch();
+        assert_eq!(next.pair("phone"), expected);
+        next.host.forget_device("phone".into());
+        assert!(!data.settings_files().values().any(|text| text.contains("phone")));
+        next.host.stop();
+    }
+}
+
+#[test]
+fn older_settings_do_not_take_the_place_of_newer_ones_that_cannot_be_opened() {
+    let data = SavedData::damaged();
+    data.launch().host.stop();
+    data.set_mode("settings", 0o300);
+    let launch = data.launch();
+    assert_eq!(launch.pair("phone"), Value::Null);
+    launch.save_settings("phone", 7, 9);
+    launch.host.stop();
+    // Now the older ones can be found, but these can't be opened.
+    data.set_mode("settings", 0o700);
+    data.set_file_mode(r#""mark": 7"#, 0o000);
+    let launch = data.launch();
+    assert_eq!(launch.issue(), Some(DeviceDataIssue::SettingsUnread));
+    assert!(launch.shared.settings_of("phone").is_none());
+    data.fix_file_modes();
+    assert!(launch.resolves_by_itself());
+    assert_eq!(launch.shared.settings_of("phone").unwrap().settings, json!({"mark": 7}));
+    launch.host.stop();
+}
+
+#[test]
+fn settings_that_cannot_be_set_aside_or_understood_are_not_replaced() {
+    let newer = r#"{"version":2,"id":"phone","settings":{"mark":42},"updatedAt":100,"more":true}"#;
+    for (content, resolves) in [("{\"version\":1,\"id\":\"pho", true), (newer, false)] {
+        let (data, _) = two_devices_with_settings();
+        let file = data.settings_files().into_iter().find(|(_, text)| text.contains("42")).unwrap().0;
+        std::fs::write(data.data.join("settings").join(&file), content).unwrap();
+        data.lock("settings", true);
+        let launch = data.launch();
+        assert_eq!(launch.issue(), Some(DeviceDataIssue::SettingsUnread));
+        data.lock("settings", false);
+        let saved = crate::prefs::SavedSettings { settings: json!({"mark": 7}), updated_at: 900 };
+        assert_eq!(launch.shared.save_device_settings("phone", saved).is_ok(), resolves);
+        assert_eq!(launch.issue().is_none(), resolves);
+        launch.host.stop();
+        assert!(data.settings_files().values().any(|text| text == content), "still there for later");
+    }
+}
+
+/// Phones reconnect, save, and are removed while access to their settings
+/// comes and goes. Whatever was newest must be what is left.
+#[test]
+fn settings_survive_recovery_with_everything_happening_at_once() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let data = SavedData::empty();
+    let ids = ["a", "b", "c", "gone"];
+    let launch = data.launch();
+    for id in ids {
+        launch.pair(id);
+        launch.save_settings(id, 0, 1000);
+    }
+    launch.host.stop();
+    data.set_mode("settings", 0o000);
+    let launch = data.launch();
+    let (shared, host) = (&launch.shared, &launch.host);
+    let done = AtomicBool::new(false);
+    let newest = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for mode in [0o700, 0o000, 0o500, 0o300, 0o000].into_iter().cycle() {
+                if done.load(Ordering::Relaxed) {
+                    break;
+                }
+                data.set_mode("settings", mode);
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        });
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                host.retry_unsaved();
+                shared.device_authorized(false);
+            }
+        });
+        let phones = ids.map(|id| {
+            scope.spawn(move || {
+                let mut newest = 1000;
+                for round in 0..150u64 {
+                    // Older than what the Mac has at first, then around it.
+                    let at = 900 + round * 2 - (round % 7) * 5;
+                    let saved = crate::prefs::SavedSettings { settings: json!({"mark": at, "of": id}), updated_at: at };
+                    match shared.save_device_settings(id, saved) {
+                        Ok(true) => {
+                            assert!(at >= newest, "{id} replaced {newest} with {at}");
+                            newest = at;
+                        }
+                        Ok(false) => assert!(at <= newest || id == "gone"),
+                        Err(_) => {}
+                    }
+                    if id == "gone" && round == 70 {
+                        host.forget_device(id.into());
+                    }
+                }
+                newest
+            })
+        });
+        let newest = phones.map(|phone| phone.join());
+        done.store(true, Ordering::Relaxed);
+        newest.map(|newest| newest.unwrap())
+    });
+    data.set_mode("settings", 0o700);
+    host.retry_unsaved();
+    assert_eq!(launch.issue(), None);
+    let check = |launch: &Launch| {
+        for (id, newest) in ids.into_iter().zip(newest).take(3) {
+            assert_eq!(launch.shared.settings_of(id).unwrap().updated_at, newest, "{id}");
+        }
+        assert!(launch.shared.settings_of("gone").is_none());
+        let files = data.settings_files();
+        assert_eq!(files.len(), 3, "{:?}", files.keys());
+    };
+    check(&launch);
+    host.stop();
+    let next = data.launch();
+    check(&next);
+    next.host.stop();
+}
+
+#[test]
+fn a_settings_file_of_another_device_is_never_used() {
+    let (data, _) = two_devices_with_settings();
+    let files = data.settings_files();
+    let name = |mark: &str| files.iter().find(|(_, text)| text.contains(mark)).unwrap().0;
+    std::fs::copy(data.data.join("settings").join(name("43")), data.data.join("settings").join(name("42"))).unwrap();
+    let launch = data.launch();
+    assert!(launch.shared.settings_of("phone").is_none());
+    assert_eq!(launch.shared.settings_of("tablet").unwrap().settings, json!({"mark": 43}));
+    launch.host.stop();
+}
+
+#[test]
+fn updating_keeps_devices_and_their_settings() {
+    let data = data_from_an_older_version();
+    let first = data.launch();
+    assert!(first.accepts("phone", &json!("token")));
+    assert_eq!(first.shared.settings_of("phone").unwrap().settings, json!({"mark": 1}));
+    first.save_settings("phone", 3, 9);
+    first.host.forget_device("tablet".into());
+    assert_eq!(first.pair("tablet"), Value::Null);
+    first.save_settings("tablet", 4, 9);
+    first.host.stop();
+
+    let second = data.launch();
+    assert_eq!(second.shared.settings_of("phone").unwrap().settings, json!({"mark": 3}));
+    assert_eq!(second.shared.settings_of("tablet").unwrap().settings, json!({"mark": 4}));
+    assert_eq!(data.saved_settings(), 2);
+    second.host.stop();
+}
+
+#[test]
+fn a_device_pushed_off_a_full_list_leaves_nothing_behind() {
+    let data = SavedData::empty();
+    let launch = data.launch();
+    let token = launch.connect_paired("phone").1["token"].clone();
+    launch.save_settings("phone", 1, 5);
+    let peer = "192.168.1.9".parse().unwrap();
+    for n in 1..64 {
+        let device = serde_json::from_value(json!({"id": n.to_string(), "name": "Other", "model": ""})).unwrap();
+        launch.shared.state().trust.issue(&device, peer);
+    }
+    launch.shared.save_trust();
+    assert_eq!(launch.host.trusted_devices().len(), 64);
+    assert_eq!(data.saved_settings(), 1);
+    // Every device was last seen in the same second, so the first one goes.
+    launch.pair("newest");
+    assert_eq!(launch.host.trusted_devices().len(), 64);
+    assert!(!launch.accepts("phone", &token));
+    assert_eq!(data.saved_settings(), 0);
+    launch.host.stop();
+}
+
+/// Everything that changes device data at once, as sessions, the Mac app and
+/// housekeeping do, with the disk failing now and then.
+#[test]
+fn device_data_on_disk_matches_after_changes_at_the_same_time() {
+    let data = SavedData::empty();
+    let launch = data.launch();
+    let shared = &launch.shared;
+    let ids = ["a", "b", "c", "d"];
+    std::fs::create_dir_all(data.data.join("settings")).unwrap();
+    let peer = "192.168.1.9".parse().unwrap();
+    std::thread::scope(|scope| {
+        for (n, id) in ids.into_iter().enumerate() {
+            let (host, data) = (&launch.host, &data);
+            scope.spawn(move || {
+                let device = serde_json::from_value(json!({"id": id, "name": id, "model": ""})).unwrap();
+                for round in 0..60u64 {
+                    shared.state().trust.issue(&device, peer);
+                    shared.device_authorized(true);
+                    let settings = json!({"mark": round, "of": id});
+                    let saved = crate::prefs::SavedSettings { settings, updated_at: round + 1 };
+                    let _ = shared.save_device_settings(id, saved);
+                    match (round + n as u64) % 5 {
+                        0 | 1 => host.forget_device(id.into()),
+                        2 => host.set_display_allowed(id.into(), true),
+                        3 => host.retry_unsaved(),
+                        _ if n == 0 => {
+                            data.lock("settings", round % 2 == 0);
+                            data.lock("", round % 3 == 0);
+                        }
+                        _ if n == 1 && round % 10 == 3 => host.forget_all_devices(),
+                        _ => {}
+                    }
+                }
+            });
+            // Saving settings while the same device is removed and paired.
+            scope.spawn(move || {
+                for round in 100..160 {
+                    let settings = json!({"mark": round, "of": id});
+                    let saved = crate::prefs::SavedSettings { settings, updated_at: round };
+                    let _ = shared.save_device_settings(id, saved);
+                    assert!(shared.settings_of(id).is_none_or(|saved| saved.settings["of"] == id));
+                }
+            });
+        }
+    });
+    data.lock("", false);
+    data.lock("settings", false);
+    launch.host.retry_unsaved();
+    assert_eq!(launch.issue(), None);
+    let paired = |launch: &Launch| {
+        let mut devices = launch.host.trusted_devices();
+        devices.sort_by(|a, b| a.id.cmp(&b.id));
+        devices
+    };
+    let devices = paired(&launch);
+    let settings = ids.map(|id| launch.shared.settings_of(id));
+    assert_eq!(data.saved_settings(), settings.iter().flatten().count());
+    launch.host.stop();
+    let reopened = data.launch();
+    assert_eq!(paired(&reopened), devices);
+    assert_eq!(ids.map(|id| reopened.shared.settings_of(id)), settings);
+    reopened.host.stop();
 }
 
 #[test]

@@ -44,7 +44,15 @@ Only the latest release receives fixes.
   hash of it, together with the device ID, in
   `~/Library/Application Support/CmdPalm`. Removing a device in
   **Settings → Devices** revokes its token, deletes the phone settings kept
-  for it and disconnects it immediately.
+  for it, damaged copies included, and disconnects it immediately. If the Mac
+  can't write that to disk, the device stays blocked while CmdPalm runs but
+  could reconnect after it reopens, so CmdPalm shows a warning and keeps
+  retrying until it's saved.
+  Files it can't delete are erased in place and deleted later, also after
+  CmdPalm reopens. If it can neither delete nor change a file, it warns you
+  and keeps trying. A removed device that pairs again starts with no saved
+  settings. Only if the list of paired devices is damaged before such a file
+  could be deleted can its old settings come back to it.
 - **Other websites** can't drive CmdPalm from a browser on your network: the
   server rejects WebSocket connections whose `Origin` doesn't match its own
   address, and answers only requests addressed to names public DNS can't

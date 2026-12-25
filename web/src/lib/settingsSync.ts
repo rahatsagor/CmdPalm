@@ -219,6 +219,7 @@ function parseSaved(raw: unknown): SavedSettings | null {
   return isRecord(raw) && isRecord(raw.settings) && isTime(raw.updatedAt) ? { settings: raw.settings, updatedAt: raw.updatedAt } : null
 }
 
+/** Take the Mac's copy of this device's settings if it is newer, or replace it. */
 function welcomed(saved: SavedSettings | null) {
   commit()
   macAt = saved?.updatedAt ?? 0
@@ -386,6 +387,15 @@ function handle(message: ServerMessage) {
       retryDelay = SAVE_DELAY_MS
       welcomed(parseSaved(message.settings))
       break
+    case 'settingsRestored': {
+      // The Mac has settings it couldn't open when this connection began, or
+      // was sent older ones. An edit made since is newer and goes back to it.
+      const saved = parseSaved(message)
+      if (!saved) break
+      retryDelay = SAVE_DELAY_MS
+      welcomed(saved)
+      break
+    }
     case 'settings':
       copied(parseSaved(message), message.id)
       break

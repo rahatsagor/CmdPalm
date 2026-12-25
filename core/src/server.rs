@@ -45,7 +45,7 @@ const IDENTITY_CHECK: Duration = Duration::from_secs(60 * 60);
 const IDENTITY_RETRY: Duration = Duration::from_secs(60);
 /// Upper bound between background interface/trust checks when idle.
 /// macOS wakes housekeeping immediately via NWPathMonitor on network changes.
-const HOUSEKEEPING_POLL: Duration = Duration::from_secs(60);
+const HOUSEKEEPING_POLL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
@@ -191,7 +191,7 @@ async fn housekeeping(
     mut identity_due: Instant,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let mut last_trust_retry = Instant::now();
+    let mut last_save_retry = Instant::now();
     loop {
         let now = Instant::now();
         let pairing_due = now + shared.state().pairing.expires_in(now).max(Duration::from_secs(1));
@@ -218,10 +218,10 @@ async fn housekeeping(
         if rotated || moved {
             shared.emit(HostEvent::PairingChanged);
         }
-        if last_trust_retry.elapsed() >= HOUSEKEEPING_POLL && shared.trust_unsaved() {
-            last_trust_retry = Instant::now();
+        if last_save_retry.elapsed() >= HOUSEKEEPING_POLL && shared.unsaved() {
+            last_save_retry = Instant::now();
             let saving = shared.clone();
-            let _ = tokio::task::spawn_blocking(move || saving.save_trust()).await;
+            let _ = tokio::task::spawn_blocking(move || saving.retry_unsaved()).await;
         }
     }
 }

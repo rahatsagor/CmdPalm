@@ -174,6 +174,85 @@ describe('reconciling with the Mac', () => {
   })
 })
 
+describe('when the Mac could not open its copy', () => {
+  const copy = (theme: string, updatedAt: number) => ({ settings: { version: 1, settings: { theme }, keyboards: [] }, updatedAt })
+  const refuse = (socket: FakeSocket) => socket.receive({ t: 'notice', level: 'error', code: 'settings', message: 'Not now.' })
+
+  /** A phone that last changed its settings a minute ago, connected again. */
+  async function reconnected() {
+    prefs.settings.theme = 'light'
+    await settle()
+    vi.setSystemTime(NOW + 60_000)
+    return connect()
+  }
+
+  it('takes the newer copy once it arrives and stops sending the older one', async () => {
+    const socket = await reconnected()
+    expect(saves(socket)).toHaveLength(1)
+    refuse(socket)
+    await settle()
+    expect(saves(socket)).toHaveLength(2)
+    refuse(socket)
+    socket.receive({ t: 'settingsRestored', ...copy('dark', NOW + 30_000) })
+    expect(prefs.settings.theme).toBe('dark')
+    // Longer than any retry, on a Mac that keeps answering.
+    for (let second = 0; second < 90; second++) {
+      vi.advanceTimersByTime(1000)
+      socket.receive({ t: 'pong', id: 0 })
+    }
+    expect(saves(socket)).toHaveLength(2)
+
+    prefs.settings.pointerSpeed = 2
+    await settle()
+    const saved = saves(socket).at(-1) as { updatedAt: number; settings: { settings: { theme: string; pointerSpeed: number } } }
+    expect(saved.updatedAt).toBeGreaterThan(NOW + 30_000)
+    expect(saved.settings.settings).toMatchObject({ theme: 'dark', pointerSpeed: 2 })
+  })
+
+  it('keeps an edit that is newer than the copy and sends it back', async () => {
+    const socket = await reconnected()
+    refuse(socket)
+    prefs.settings.theme = 'dark'
+    await nextTick()
+    // Still waiting out the save delay when the Mac's copy arrives.
+    socket.receive({ t: 'settingsRestored', ...copy('system', NOW + 30_000) })
+    expect(prefs.settings.theme).toBe('dark')
+    expect(saves(socket).at(-1)).toMatchObject({ settings: { settings: { theme: 'dark' } }, updatedAt: NOW + 60_000 })
+  })
+
+  it('sends a saved newer edit back at once instead of waiting to retry', async () => {
+    const socket = await reconnected()
+    prefs.settings.theme = 'dark'
+    await settle()
+    refuse(socket)
+    const before = saves(socket).length
+    socket.receive({ t: 'settingsRestored', ...copy('system', NOW + 30_000) })
+    expect(prefs.settings.theme).toBe('dark')
+    expect(saves(socket)).toHaveLength(before + 1)
+    expect(saves(socket).at(-1)).toMatchObject({ settings: { settings: { theme: 'dark' } } })
+  })
+
+  it('takes the copy on a phone that never changed anything', async () => {
+    const socket = connect()
+    socket.receive({ t: 'settingsRestored', ...copy('light', 5) })
+    expect(prefs.settings.theme).toBe('light')
+    await settle()
+    expect(saves(socket)).toHaveLength(0)
+  })
+
+  it('ignores a repeated or malformed copy', async () => {
+    const socket = await reconnected()
+    for (const bad of [{}, { settings: [], updatedAt: NOW * 2 }, { settings: { version: 1 }, updatedAt: 'soon' }]) {
+      socket.receive({ t: 'settingsRestored', ...bad })
+    }
+    expect(prefs.settings.theme).toBe('light')
+    for (let i = 0; i < 2; i++) socket.receive({ t: 'settingsRestored', ...copy('dark', NOW + 30_000) })
+    expect(prefs.settings.theme).toBe('dark')
+    await settle()
+    expect(saves(socket)).toHaveLength(1)
+  })
+})
+
 describe('saving changes', () => {
   it('coalesces rapid changes into one save', async () => {
     const socket = connect()
