@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::store;
+use crate::store::{self, Loaded};
 
 pub const MAX_SETTINGS_BYTES: usize = 128 * 1024;
 
@@ -38,6 +38,20 @@ pub enum SettingsError {
     TooLarge,
     #[error("The Mac couldn’t save these settings.")]
     Io,
+    #[error("The Mac can’t open the settings it already has for this device, so it didn’t replace them.")]
+    Unread,
+}
+
+/// What is known about a settings file.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Stored {
+    /// It couldn't be opened, so there may be settings in it.
+    Unread,
+    None,
+    Found {
+        id: String,
+        saved: SavedSettings,
+    },
 }
 
 /// Settings by the name of the file they are in. The list of paired devices
@@ -45,7 +59,7 @@ pub enum SettingsError {
 #[derive(Default)]
 pub struct DeviceSettings {
     dir: Option<PathBuf>,
-    loaded: HashMap<String, SavedSettings>,
+    files: HashMap<String, Stored>,
 }
 
 pub(crate) struct SettingsSave {
@@ -55,6 +69,11 @@ pub(crate) struct SettingsSave {
 }
 
 impl SettingsSave {
+    /// Delete what a failed save left. Returns whether nothing is.
+    pub fn discard_unfinished(&self) -> bool {
+        self.dir.as_ref().is_none_or(|dir| store::discard_unfinished_saves(&file_path(dir, &self.key)))
+    }
+
     pub fn write(&self) -> Result<(), SettingsError> {
         if let Some(dir) = &self.dir {
             store::save(&file_path(dir, &self.key), &self.file).map_err(|err| {
@@ -68,28 +87,42 @@ impl SettingsSave {
 
 impl DeviceSettings {
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, loaded: HashMap::new() }
+        Self { dir, files: HashMap::new() }
     }
 
-    /// Load the file called `key`. Returns the device that saved it.
-    pub fn load(&mut self, key: &str) -> Option<String> {
-        let path = file_path(self.dir.as_ref()?, key);
-        if store::discarded(&path) {
-            return None;
-        }
-        let file = store::load::<SettingsFile>(&path).filter(|file| file.version == 1)?;
-        self.loaded.insert(key.to_string(), file.saved);
-        Some(file.id)
+    pub(crate) fn set(&mut self, key: String, stored: Stored) {
+        self.files.insert(key, stored);
     }
 
-    /// The names of all settings files that can be found.
-    pub fn keys_on_disk(&self) -> Vec<String> {
-        let files = self.dir.as_deref().map(|dir| own_files(dir).0).unwrap_or_default();
-        files.into_iter().filter(|file| file.kind == Kind::Settings).map(|file| file.key).collect()
+    /// Whether the file called `key` was read, or is known not to be there.
+    pub fn known(&self, key: &str) -> bool {
+        self.files.get(key).is_some_and(|stored| *stored != Stored::Unread)
+    }
+
+    /// Whether some file couldn't be read.
+    pub fn unread(&self) -> bool {
+        self.files.values().any(|stored| *stored == Stored::Unread)
     }
 
     pub fn get(&self, key: &str) -> Option<&SavedSettings> {
-        self.loaded.get(key)
+        match self.files.get(key)? {
+            Stored::Found { saved, .. } => Some(saved),
+            Stored::Unread | Stored::None => None,
+        }
+    }
+
+    /// The device, file name and time of all settings, newest first.
+    pub fn found(&self) -> Vec<(String, String, u64)> {
+        let mut found: Vec<_> = self
+            .files
+            .iter()
+            .filter_map(|(key, stored)| match stored {
+                Stored::Found { id, saved } => Some((id.clone(), key.clone(), saved.updated_at)),
+                Stored::Unread | Stored::None => None,
+            })
+            .collect();
+        found.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        found
     }
 
     /// Keep `saved` for the device `id` in the file called `key`, unless the
@@ -107,7 +140,10 @@ impl DeviceSettings {
         if size > MAX_SETTINGS_BYTES {
             return Err(SettingsError::TooLarge);
         }
-        if self.loaded.get(key).is_some_and(|old| old.updated_at > saved.updated_at || *old == saved) {
+        if !self.known(key) {
+            return Err(SettingsError::Unread);
+        }
+        if self.get(key).is_some_and(|old| old.updated_at > saved.updated_at || *old == saved) {
             return Ok(None);
         }
         let file = SettingsFile { version: 1, id: id.to_string(), saved };
@@ -115,16 +151,37 @@ impl DeviceSettings {
     }
 
     pub(crate) fn commit(&mut self, save: SettingsSave) {
-        self.loaded.insert(save.key, save.file.saved);
+        self.files.insert(save.key, Stored::Found { id: save.file.id, saved: save.file.saved });
     }
 
     pub fn retain(&mut self, wanted: impl Fn(&str) -> bool) {
-        self.loaded.retain(|key, _| wanted(key));
+        self.files.retain(|key, _| wanted(key));
     }
 
     pub(crate) fn dir(&self) -> Option<PathBuf> {
         self.dir.clone()
     }
+}
+
+/// Read the file called `key`. A damaged one is set aside, and counts as
+/// unread for as long as that isn't possible, so nothing replaces it.
+pub(crate) fn read(dir: Option<&Path>, key: &str) -> Stored {
+    let Some(path) = dir.map(|dir| file_path(dir, key)) else { return Stored::None };
+    if store::discarded(&path) {
+        return Stored::None;
+    }
+    match store::try_load::<SettingsFile>(&path) {
+        Loaded::Found(file) if file.version == 1 => Stored::Found { id: file.id, saved: file.saved },
+        Loaded::Missing => Stored::None,
+        Loaded::Unusable if matches!(path.try_exists(), Ok(false)) => Stored::None,
+        Loaded::Found(_) | Loaded::Unusable => Stored::Unread,
+    }
+}
+
+/// The names of all settings files that can be found.
+pub(crate) fn keys_on_disk(dir: &Path) -> Vec<String> {
+    let files = own_files(dir).0.into_iter();
+    files.filter(|file| file.kind == Kind::Settings).map(|file| file.key).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,6 +299,9 @@ mod tests {
     }
 
     fn set(store: &mut DeviceSettings, key: &str, saved: SavedSettings) -> Result<bool, SettingsError> {
+        if !store.known(key) {
+            store.set(key.to_string(), read(store.dir.as_deref(), key));
+        }
         let Some(save) = store.prepare(key, "phone", saved)? else { return Ok(false) };
         save.write()?;
         store.commit(save);
@@ -263,13 +323,12 @@ mod tests {
         );
         assert_eq!(set(&mut store, &two, saved(json!({}), 1)), Ok(true));
 
-        let mut store = DeviceSettings::new(Some(path.clone()));
-        assert_eq!(store.load(&one).as_deref(), Some("phone"));
-        assert_eq!(store.get(&one).unwrap().settings, json!({"theme": "dark"}));
-        assert_eq!(store.load(&new_key()), None);
-        assert_eq!(store.keys_on_disk().len(), 2);
+        let found = Stored::Found { id: "phone".into(), saved: saved(json!({"theme": "dark"}), 10) };
+        assert_eq!(read(Some(&path), &one), found);
+        assert_eq!(read(Some(&path), &new_key()), Stored::None);
+        assert_eq!(keys_on_disk(&path).len(), 2);
         assert!(clean_up(&path, |key, _| key == one, &[]));
-        assert_eq!(store.keys_on_disk(), [one]);
+        assert_eq!(keys_on_disk(&path), [one]);
     }
 
     #[test]
@@ -306,6 +365,7 @@ mod tests {
         let path = dir.path().join("settings");
         fs::write(&path, b"").unwrap();
         let mut store = DeviceSettings::new(Some(path));
+        store.set("a".into(), Stored::None);
         assert_eq!(set(&mut store, "a", saved(json!({"theme": "dark"}), 1)), Err(SettingsError::Io));
         assert!(store.get("a").is_none(), "settings that would be gone after a restart aren't offered for copying");
     }

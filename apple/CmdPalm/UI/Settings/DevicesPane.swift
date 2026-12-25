@@ -9,7 +9,7 @@ struct DevicesPane: View {
     var body: some View {
         @Bindable var preferences = preferences
         Form {
-            if let issue = host.removalIssue {
+            if let issue = host.deviceDataIssue {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(issue.title, systemImage: "exclamationmark.triangle.fill")
@@ -18,7 +18,7 @@ struct DevicesPane: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Try Again") { host.retryRemovals() }
+                        Button("Try Again") { host.retryDeviceData() }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
@@ -71,7 +71,7 @@ struct DevicesPane: View {
             }
 
             Section {
-                if host.trusted.isEmpty, host.hasDeviceData, host.removalIssue == nil {
+                if host.trusted.isEmpty, host.hasDeviceData, host.deviceDataIssue == nil {
                     Text("No devices are paired, but this Mac still keeps data from earlier ones, such as their phone settings. Pair a device again to restore its settings, or remove everything.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

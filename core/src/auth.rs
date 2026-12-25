@@ -129,7 +129,7 @@ pub struct TrustStore {
 
 /// A copy of the trusted devices, to write once the state lock is released.
 pub struct TrustSave {
-    path: PathBuf,
+    pub path: PathBuf,
     revision: u64,
     file: TrustFile,
 }
@@ -171,12 +171,6 @@ impl Wanted {
             || self.earlier == Earlier::Damaged
                 && !self.dropped.contains(key)
                 && !id().is_some_and(|id| self.dropped.contains(&prefs::key_of_id(&id)))
-    }
-
-    /// Whether the settings called `key` are for a paired device, or one that
-    /// can still pair again to get them back.
-    pub fn in_use(&self, key: &str) -> bool {
-        self.keys.contains(key)
     }
 
     /// Whether to keep a damaged list that was set aside.
@@ -266,25 +260,30 @@ impl TrustStore {
         self.earlier == Earlier::Damaged
     }
 
-    /// After a damaged list, offer the settings `found`, as device ID and
-    /// file name with the newest first, to those devices when they pair
-    /// again. `loaded` says whether a file has usable settings.
-    pub fn recover(&mut self, found: Vec<(String, String)>, loaded: impl Fn(&str) -> bool) {
+    /// After a damaged list, give each device the newest of its settings in
+    /// `found`, which lists device ID, file name and time, newest first. Those
+    /// not paired yet get them when they pair again. `known` says whether a
+    /// file was read, as one that wasn't may have newer settings.
+    pub fn recover(&mut self, found: &[(String, String, u64)], known: impl Fn(&str) -> bool) {
+        if !self.recovering() {
+            return;
+        }
+        self.recovered.clear();
         let wanted = self.wanted();
-        for (id, key) in found {
-            if !wanted.settings(&key, || Some(id.clone())) || wanted.in_use(&key) {
+        for (id, key, time) in found {
+            if !wanted.settings(key, || Some(id.clone())) {
                 continue;
             }
-            match self.devices.iter_mut().find(|d| d.device.id == id) {
-                // It paired again while its settings couldn't be found.
-                Some(device) if !loaded(&device.settings_key()) => {
-                    device.settings = Some(key);
-                    self.revision += 1;
-                }
-                Some(_) => {}
-                None => {
-                    self.recovered.entry(id).or_insert(key);
-                }
+            let Some(device) = self.devices.iter_mut().find(|d| d.device.id == *id) else {
+                self.recovered.entry(id.clone()).or_insert_with(|| key.clone());
+                continue;
+            };
+            // It may have paired again before these could be found.
+            let current = device.settings_key();
+            let newer = found.iter().find(|(_, key, _)| *key == current).is_none_or(|(_, _, t)| time > t);
+            if newer && known(&current) {
+                device.settings = Some(key.clone());
+                self.revision += 1;
             }
         }
     }
@@ -304,6 +303,11 @@ impl TrustStore {
     /// The name of the settings file of a paired device.
     pub fn settings_key(&self, id: &str) -> Option<String> {
         self.devices.iter().find(|d| d.device.id == id).map(StoredDevice::settings_key)
+    }
+
+    /// The ID of each paired device with the name of its settings file.
+    pub fn settings_keys(&self) -> Vec<(String, String)> {
+        self.devices.iter().map(|d| (d.device.id.clone(), d.settings_key())).collect()
     }
 
     /// Where the list is saved, and a damaged one set aside.

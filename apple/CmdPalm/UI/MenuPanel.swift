@@ -128,9 +128,9 @@ struct MenuPanel: View {
                 Button("Open Settings") { permissions.requestControl() }
             }
         }
-        if let issue = host.removalIssue {
+        if let issue = host.deviceDataIssue {
             Callout(symbol: "exclamationmark.triangle.fill", tint: .orange, title: issue.title, message: issue.message) {
-                Button("Try Again") { host.retryRemovals() }
+                Button("Try Again") { host.retryDeviceData() }
             }
         }
         if let version = updater.pendingVersion {
@@ -230,10 +230,11 @@ struct MenuSections<Content: View>: View {
     }
 }
 
-extension RemovalIssue {
+extension DeviceDataIssue {
     var title: String {
         switch self {
         case .notSaved: "Device access changes couldn’t be saved"
+        case .settingsUnread: "Some phone settings can’t be opened"
         case .filesLeft: "Some old device files couldn’t be cleaned up"
         }
     }
@@ -241,6 +242,7 @@ extension RemovalIssue {
     var message: String {
         switch self {
         case .notSaved: "Access is blocked for now, but it could come back when CmdPalm reopens. Keep CmdPalm open and make sure this Mac has free disk space. CmdPalm keeps trying to save the change."
+        case .settingsUnread: "CmdPalm can’t open settings it keeps for your devices in its folder in Library → Application Support. It won’t replace them, so changes made on those devices aren’t backed up here for now. Files of removed devices may also still be there. Fix the permissions of the folder and its files, and CmdPalm carries on by itself."
         case .filesLeft: "CmdPalm can’t fully read or change its folder in Library → Application Support, so files kept for removed devices may still be there. Those devices can’t reconnect. Fix the folder’s permissions and CmdPalm finishes on its own, even after you reopen it."
         }
     }

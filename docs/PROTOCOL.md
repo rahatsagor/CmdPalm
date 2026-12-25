@@ -251,6 +251,7 @@ can't read. Actions are the same objects deck buttons store, tagged by `kind`:
 | `actionResult` | `id?`, `ok`, `message?` | Answer to an `action` with an `id`, a `moveWindow`, or a failed action without an ID. |
 | `settingsList` | `devices: [{id, name, model, updatedAt}]` | Answer to `settingsList`: other paired devices with saved settings, newest first. |
 | `settings` | `settings`, `updatedAt`, optional `id` | Answer to `settingsCopy`: that device's saved settings, with the request ID echoed if supplied. |
+| `settingsRestored` | `settings`, `updatedAt` | This device's own settings, when the Mac has newer ones than the device knows of (see [Phone settings](#phone-settings)). |
 | `bye` | `reason`, `reconnect?` | Stop using this connection immediately, without waiting for the socket to close. `reconnect: true` means the Mac stopped or restarted its server and the phone may reconnect with its token on its own; otherwise (disconnected or removed on the Mac, protocol errors) it waits for the person to reconnect. |
 
 ### Save and dictation lifetimes
@@ -458,12 +459,17 @@ storage stays the source of truth; the Mac stores the object as it is.
   the phone; the phone app sends `{version, settings, keyboards}` and leaves
   out per-device values such as the device name.
 - `updatedAt` is when the person last changed a setting, in milliseconds since
-  1970. The Mac keeps a save only if it is not older than the copy it has.
+  1970. The Mac keeps a save only if it is not older than the copy it has. It
+  answers an older one with `settingsRestored`, which carries its own copy.
 - Only devices paired with `remember: true` are stored; for others,
   `settingsSave` is ignored. There is no reply on success.
 - `welcome` carries the saved copy as `settings: {settings, updatedAt}`. The
   phone applies it when it is newer than its own settings and otherwise sends
   `settingsSave`.
+- If the Mac can't open its copy, `welcome` has no `settings` and
+  `settingsSave` gets a `notice` with code `settings`, so an unread copy is
+  never replaced. Try again later. Once the Mac can open it, it sends
+  `settingsRestored`; treat that like `settings` in `welcome`.
 - `settingsList` lists the other paired devices that have saved settings.
   `settingsCopy` with one of their `id`s answers with
   `{"t":"settings","settings":{…},"updatedAt":n}`. An optional numeric `id`

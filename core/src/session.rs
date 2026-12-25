@@ -208,7 +208,6 @@ pub(crate) async fn run<S>(
     let key = auth::random_token(18);
     let (tx, mut outgoing) = mpsc::unbounded_channel();
     let config = shared.config();
-    let saved_settings = authorized.remembered.then(|| shared.settings_of(&device.id)).flatten();
     let welcome = 'welcome: {
         let mut state = shared.state();
         // Checked under the same lock as the insert, so a device removed on
@@ -237,8 +236,11 @@ pub(crate) async fn run<S>(
                 tx,
             },
         );
-        // Read once the session is listed, so a settings or permission change
-        // that misses this read still sends it the new features.
+        // Both read once the session is listed, so what comes too late for
+        // this read is still sent to it: features after a change of settings
+        // or permission, and phone settings the Mac couldn't open before.
+        let key_of_settings = state.trust.settings_key(&device.id).filter(|_| authorized.remembered);
+        let saved_settings = key_of_settings.and_then(|key| shared.device_settings().get(&key).cloned());
         let features = shared.features(secure);
         Some(ServerMessage::Welcome {
             v: PROTOCOL_VERSION,
@@ -372,7 +374,7 @@ where
     // to disk, so it runs off the network threads.
     let saving = shared.clone();
     let paired = result.as_ref().is_ok_and(|authorized| authorized.newly_paired && authorized.remembered);
-    let _ = tokio::task::spawn_blocking(move || if paired { saving.save_pairing() } else { saving.save_trust() }).await;
+    let _ = tokio::task::spawn_blocking(move || saving.device_authorized(paired)).await;
     result
 }
 
@@ -947,10 +949,16 @@ impl Connection {
                     if !shared.state().trust.contains(&device) {
                         return None;
                     }
-                    shared
-                        .save_device_settings(&device, saved)
-                        .err()
-                        .map(|e| notice(NoticeLevel::Error, "settings", &e.to_string()))
+                    let sent = saved.updated_at;
+                    match shared.save_device_settings(&device, saved) {
+                        Ok(true) => None,
+                        // The device would build its next change on old settings.
+                        Ok(false) => shared
+                            .settings_of(&device)
+                            .filter(|kept| kept.updated_at > sent)
+                            .map(|saved| ServerMessage::SettingsRestored { saved }),
+                        Err(err) => Some(notice(NoticeLevel::Error, "settings", &err.to_string())),
+                    }
                 });
                 None
             }
@@ -984,7 +992,15 @@ impl Connection {
             }
             ClientMessage::SettingsCopy { from, id } => match self.shared.settings_of(&from) {
                 Some(saved) => Some(ServerMessage::Settings { saved, id }),
-                None => Some(notice(NoticeLevel::Warning, "settings", "Those settings are no longer on this Mac.")),
+                None => {
+                    let unread = self.shared.settings_unread(&from);
+                    let message = if unread {
+                        "The Mac can’t open those settings right now."
+                    } else {
+                        "Those settings are no longer on this Mac."
+                    };
+                    Some(notice(NoticeLevel::Warning, "settings", message))
+                }
             },
             ClientMessage::VoiceStop { cancel, id: request_id } => {
                 if self.voice.is_some() && (request_id.is_none() || self.voice == Some(request_id)) {

@@ -310,6 +310,7 @@ export type ServerMessage =
   | { t: 'actionResult'; id?: number; ok: boolean; message?: string }
   | { t: 'settingsList'; devices: SettingsSource[] }
   | ({ t: 'settings'; id?: number } & SavedSettings)
+  | ({ t: 'settingsRestored' } & SavedSettings)
   /** `reconnect`: the Mac stopped or restarted its server, so retry with the token. */
   | { t: 'bye'; reason: string; reconnect?: boolean }
 

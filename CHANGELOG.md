@@ -17,6 +17,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - CmdPalm also warns you if it can’t delete the settings it kept for a removed device. It erases what’s in them where it can, and keeps trying to delete them, even after you reopen it. If the device pairs again, it starts without its old settings.
 - CmdPalm now finishes removing a device before it quits. Before, quitting right after could undo it.
 - If CmdPalm can’t open its data folder when it starts, it now loads your paired devices as soon as it can, without reopening.
+- Phone settings that CmdPalm can’t open for a while, for example because of folder permissions, are no longer replaced by older ones from the phone. CmdPalm warns you, keeps trying, and updates the phone once it can open them.
 - Removing a device now also deletes any damaged copy of its settings that CmdPalm had set aside. Copies left behind when CmdPalm was interrupted while saving are deleted the next time it opens.
 
 ## [1.2.1] - 2026-12-24

@@ -46,6 +46,9 @@ struct Paired {
     last_damaged: Option<u32>,
     /// A failure on the way makes it unclear which settings are left.
     uncertain: bool,
+    /// CmdPalm couldn't open or find these when it last looked. They must be
+    /// left alone, with a warning, until it can.
+    hidden: bool,
 }
 
 /// What there is, as the list of paired devices has it.
@@ -109,8 +112,11 @@ struct World {
     list_damaged: bool,
     /// Settings that must never be used again, nor stay on disk unmentioned.
     removed: BTreeSet<u32>,
+    to_lock: Vec<PathBuf>,
     /// Which device saved each settings value.
     owners: BTreeMap<u32, &'static str>,
+    /// When the device says each was changed, which can be long ago.
+    times: BTreeMap<u32, u64>,
     tokens: Vec<(&'static str, String)>,
     modes: (u32, u32),
 }
@@ -135,7 +141,9 @@ impl World {
             unread: false,
             list_damaged: false,
             removed: BTreeSet::new(),
+            to_lock: Vec::new(),
             owners: BTreeMap::new(),
+            times: BTreeMap::new(),
             tokens: Vec::new(),
             modes: (0o700, 0o700),
         };
@@ -156,12 +164,12 @@ impl World {
         self.next
     }
 
-    fn issue(&self) -> Option<RemovalIssue> {
+    fn issue(&self) -> Option<DeviceDataIssue> {
         let events = self.running.as_ref().unwrap().delegate.events.lock().unwrap();
         events
             .iter()
             .rev()
-            .find_map(|e| if let HostEvent::RemovalIssueChanged { issue } = e { Some(*issue) } else { None })
+            .find_map(|e| if let HostEvent::DeviceDataIssueChanged { issue } = e { Some(*issue) } else { None })
             .flatten()
     }
 
@@ -177,9 +185,74 @@ impl World {
     fn with_access<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
         let modes = self.modes;
         self.set_modes((0o700, 0o700));
+        let locked = self.unlock_files();
         let result = work(self);
+        for path in locked.iter().filter(|path| path.exists()) {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
         self.set_modes(modes);
         result
+    }
+
+    /// Makes single files readable again, and returns those that weren't.
+    fn unlock_files(&mut self) -> Vec<PathBuf> {
+        let files = fs::read_dir(self.data.join("settings")).unwrap().map(|file| file.unwrap());
+        let locked = files.filter(|file| file.metadata().unwrap().permissions().mode() & 0o777 == 0);
+        let locked: Vec<_> = locked.map(|file| file.path()).collect();
+        for path in &locked {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        locked
+    }
+
+    /// What is in settings files that can't be opened one by one.
+    fn locked_text(&mut self) -> String {
+        let modes = self.modes;
+        self.set_modes((0o700, 0o700));
+        let locked = self.unlock_files();
+        let text = locked.iter().map(|path| fs::read_to_string(path).unwrap()).collect();
+        for path in locked {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        self.set_modes(modes);
+        text
+    }
+
+    /// Locks the file with the latest settings of `id`.
+    fn lock_settings(&mut self, id: &'static str) {
+        let everyone = self.saved.paired.get(id).or(self.saved.recoverable.get(id));
+        let Some(mark) = everyone.and_then(|paired| paired.latest) else { return };
+        self.with_access(|world| {
+            for file in fs::read_dir(world.data.join("settings")).unwrap().map(Result::unwrap) {
+                if fs::read_to_string(file.path()).unwrap().contains(&format!("<{mark}>")) {
+                    world.to_lock.push(file.path());
+                }
+            }
+        });
+        let modes = self.modes;
+        self.set_modes((0o700, 0o700));
+        for path in std::mem::take(&mut self.to_lock) {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        self.set_modes(modes);
+    }
+
+    /// CmdPalm looked for settings it doesn't know yet, or at a `launch`, for
+    /// all of them. What it can't open or find then is hidden.
+    fn look(&mut self, launch: bool) {
+        let (list, settings) = self.modes;
+        let locked = self.locked_text();
+        let (open, listed) = (list & settings & 0o100 != 0, list & 0o100 != 0 && settings & 0o500 == 0o500);
+        for truth in [&mut self.now, &mut self.saved] {
+            let recovering = truth.recovering;
+            for paired in truth.everyone() {
+                let locked = paired.marks.iter().any(|mark| locked.contains(&format!("<{mark}>")));
+                // After a damaged list, only listing the folder finds them all.
+                let readable = !locked && if recovering { listed } else { open };
+                let nothing = paired.marks.is_empty();
+                paired.hidden = (launch || paired.hidden) && !readable && !nothing;
+            }
+        }
     }
 
     /// Everything in the files CmdPalm may have made.
@@ -279,19 +352,17 @@ impl World {
 
     /// What CmdPalm finds when it opens the saved list.
     fn open_list(&mut self) {
-        let (list, settings) = self.modes;
+        let list = self.modes.0;
         let readable = list & 0o100 != 0;
         self.unusable = self.list_damaged || !readable;
         self.unread = !readable || self.list_damaged && list & 0o200 == 0;
         if self.list_damaged && !self.unread {
             self.list_damaged = false; // Set aside, so the next launch recovers.
         }
-        if !readable || settings & 0o500 != 0o500 {
-            self.saved.everyone().for_each(|paired| paired.uncertain = true);
-        }
         if !self.unusable {
             self.now = self.saved.clone();
         }
+        self.look(true);
     }
 
     /// After anything that saves the list or retries.
@@ -308,12 +379,13 @@ impl World {
         if self.unusable && self.unread {
             self.open_list();
         }
+        self.look(false);
         self.settle();
     }
 
     fn step(&mut self) {
         let id = self.dice.pick(&DEVICES);
-        match self.dice.roll(20) {
+        match self.dice.roll(24) {
             0..=3 => self.pair(id),
             4..=7 => self.save(id),
             8..=9 => self.remove(id),
@@ -343,9 +415,25 @@ impl World {
                 self.log.push(format!("restart, settings of {id} damaged"));
                 self.restart(|world| world.damage_settings(id));
             }
-            _ => {
+            19 => {
                 self.log.push("restart, a save was interrupted".into());
                 self.restart(Self::interrupt_save);
+            }
+            20 | 21 => {
+                self.log.push(format!("restart, settings of {id} can't be opened"));
+                self.restart(|world| world.lock_settings(id));
+            }
+            22 => {
+                let mode = self.dice.pick(&[0o000, 0o300, 0o500]);
+                self.log.push(format!("restart, only settings blocked, {mode:o}"));
+                self.restart(|world| world.set_modes((0o700, mode)));
+            }
+            _ => {
+                self.log.push("files can be opened again".into());
+                let modes = self.modes;
+                self.set_modes((0o700, 0o700));
+                self.unlock_files();
+                self.set_modes(modes);
             }
         }
     }
@@ -357,7 +445,7 @@ impl World {
         }
         let info = serde_json::from_value(json!({"id": id, "name": id, "model": "iPhone"})).unwrap();
         let token = self.shared().state().trust.issue(&info, PEER.parse().unwrap());
-        self.shared().save_pairing();
+        self.shared().device_authorized(true);
         self.log.push(format!("pair {id}"));
         self.tokens.push((id, token.clone()));
         let fresh = self.unique();
@@ -367,33 +455,57 @@ impl World {
         }
         (paired.token, paired.display) = (token, false);
         self.now.paired.insert(id, paired);
+        self.look(false);
         self.settle();
+    }
+
+    /// The settings CmdPalm has for `id` now.
+    fn mark_of(&self, id: &str) -> Option<u32> {
+        let saved = self.shared().settings_of(id)?;
+        saved.settings["mark"].as_str().unwrap().trim_matches(['<', '>']).parse().ok()
     }
 
     fn save(&mut self, id: &'static str) {
         let mark = self.unique();
         self.owners.insert(mark, id);
-        let saved = SavedSettings { settings: json!({"mark": format!("<{mark}>")}), updated_at: u64::from(mark) };
+        // Now and then from before settings the Mac already has.
+        let changed = if self.dice.roll(3) == 0 { self.dice.roll(u64::from(mark)) } else { u64::from(mark) };
+        let time = changed * 10_000 + u64::from(mark);
+        self.times.insert(mark, time);
+        let saved = SavedSettings { settings: json!({"mark": format!("<{mark}>")}), updated_at: time };
+        let looks = self.shared().settings_unread(id);
+        let before = self.mark_of(id);
         let result = self.shared().save_device_settings(id, saved);
-        self.log.push(format!("save {id} <{mark}>: {result:?}"));
-        match self.now.paired.get_mut(id) {
-            Some(paired) => {
-                if result == Ok(true) {
-                    paired.marks.insert(mark);
-                    (paired.latest, paired.uncertain) = (Some(mark), false);
-                    // On disk at once, whether or not the list is.
-                    let generation = paired.generation;
-                    if let Some(saved) = self.saved.everyone().find(|p| p.generation == generation) {
-                        saved.marks.insert(mark);
-                    }
-                }
-            }
-            None => assert_eq!(result, Ok(false), "only paired devices keep settings"),
+        if looks {
+            self.look(false);
+            self.settle();
         }
-        // A damaged copy is replaced if it couldn't be set aside before.
-        let disk = self.on_disk();
-        if let Some(paired) = self.now.paired.get_mut(id) {
-            paired.last_damaged = paired.last_damaged.filter(|mark| disk.contains(&format!("<{mark}>")));
+        self.log.push(format!("save {id} <{mark}> at {changed}: {result:?}"));
+        let all_open = self.modes == (0o700, 0o700) && self.locked_text().is_empty();
+        let Some(paired) = self.now.paired.get_mut(id) else {
+            assert_eq!(result, Ok(false), "only paired devices keep settings");
+            return;
+        };
+        assert!(!all_open || result.is_ok(), "nothing is in the way");
+        // Its own copy that Remove All couldn't even erase may be back.
+        let back = before.filter(|mark| self.now.faded.contains(mark));
+        let latest = back.or(paired.latest).map_or(0, |latest| self.times[&latest]);
+        if !paired.hidden && !paired.uncertain {
+            assert!(result.is_err() || result == Ok(time > latest), "the newest settings win");
+        }
+        if result == Ok(true) {
+            paired.marks.insert(mark);
+            if !paired.hidden {
+                (paired.latest, paired.uncertain) = (Some(mark), false);
+            } else if time > latest {
+                // Even newer ones may turn up if it isn't clear what is left.
+                paired.latest = Some(mark);
+            }
+            // On disk at once, whether or not the list is.
+            let paired = paired.clone();
+            if let Some(saved) = self.saved.everyone().find(|p| p.generation == paired.generation) {
+                saved.marks.insert(mark);
+            }
         }
     }
 
@@ -518,17 +630,23 @@ impl World {
         for id in DEVICES {
             let allowed = self.shared().state().trust.display_allowed(id);
             assert_eq!(allowed, self.now.paired.get(id).is_some_and(|p| p.display), "{id} sees the screen");
-            let settings = self.shared().settings_of(id).map(|s| s.settings["mark"].as_str().unwrap().to_string());
-            let mark = settings.map(|mark| mark.trim_matches(['<', '>']).parse::<u32>().unwrap());
+            let mark = self.mark_of(id);
             assert!(mark.is_none_or(|mark| self.owners[&mark] == id), "{id} got settings of another device");
             match self.now.paired.get(id) {
                 None => assert_eq!(mark, None, "{id} isn't paired"),
                 Some(_) if mark.is_some_and(|mark| self.now.faded.contains(&mark)) => {}
-                Some(paired) if paired.uncertain => {
+                Some(paired) if paired.uncertain || paired.hidden => {
                     assert!(mark.is_none_or(|mark| paired.marks.contains(&mark)), "{id} got {mark:?}");
                 }
                 Some(paired) => assert_eq!(mark, paired.latest, "settings of {id}"),
             }
+        }
+
+        // Settings that can't be opened or found need a warning too.
+        let all_open = self.modes == (0o700, 0o700) && self.locked_text().is_empty();
+        if !self.unusable && !all_open {
+            let hidden = self.now.everyone().any(|paired| paired.hidden);
+            assert!(!hidden || issue.is_some(), "settings are out of reach without a warning");
         }
 
         // Access that would come back needs a warning, and nothing else does.
@@ -536,7 +654,7 @@ impl World {
             let comes_back = self.saved.paired.iter().any(|(id, saved)| {
                 !self.now.paired.get(id).is_some_and(|p| p.token == saved.token && (p.display || !saved.display))
             });
-            let warned = issue == Some(RemovalIssue::NotSaved);
+            let warned = issue == Some(DeviceDataIssue::NotSaved);
             assert_eq!(warned, trust_unsaved && (comes_back || self.unread), "a restart brings access back");
         }
 
@@ -559,6 +677,7 @@ impl World {
     /// With the permissions fixed, one retry must finish everything.
     fn heal(&mut self) {
         self.set_modes((0o700, 0o700));
+        self.unlock_files();
         self.log.push("heal".into());
         self.retry();
         assert_eq!(self.issue(), None);
