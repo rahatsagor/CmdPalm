@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AppWindowMac, LaptopMinimal, MoonStar, Power, RefreshCw, Wifi, WifiOff } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import Sheet from '@/components/Sheet.vue'
 import { disconnect, retryNow, state } from '@/lib/connection'
 import { deviceModel, lastHost } from '@/lib/device'
 
@@ -15,6 +16,7 @@ const mac = computed(() => state.hostName || lastHost.get() || 'your Mac')
 const waiting = ref(props.patience > 0)
 const phoneOnline = ref(navigator.onLine)
 const retrying = ref(false)
+const confirmForget = ref(false)
 
 let patienceTimer: ReturnType<typeof setTimeout> | undefined
 let retryTimer: ReturnType<typeof setTimeout> | undefined
@@ -106,7 +108,7 @@ const checks = computed(() => [
             <RefreshCw :size="18" :class="retrying && 'animate-spin'" />
             Try again
           </button>
-          <button type="button" class="mt-2 h-11 w-full rounded-2xl text-[15px] font-medium text-accent" @click="disconnect(true)">
+          <button type="button" class="mt-2 h-11 w-full rounded-2xl text-[15px] font-medium text-accent" aria-haspopup="dialog" @click="confirmForget = true">
             Pair with another Mac
           </button>
         </div>
@@ -117,6 +119,16 @@ const checks = computed(() => [
       <span class="size-1.5 animate-pulse rounded-full bg-warn" />
       Trying to reconnect
     </p>
+
+    <Sheet v-if="confirmForget" title="Forget this Mac?" @close="confirmForget = false">
+      <p class="text-[15px] leading-relaxed text-muted">
+        This will remove the saved pairing with {{ mac }} from this device. You’ll need to pair again to reconnect.
+      </p>
+      <div class="mt-5 flex gap-3 text-[15px] font-semibold">
+        <button type="button" class="min-h-12 flex-1 rounded-2xl bg-surface-3" @click="confirmForget = false">Cancel</button>
+        <button type="button" class="min-h-12 flex-1 rounded-2xl bg-bad text-white" @click="disconnect(true)">Forget Mac</button>
+      </div>
+    </Sheet>
   </div>
 </template>
 

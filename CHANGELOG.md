@@ -11,6 +11,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When your phone can’t reach the Mac, tapping **Pair with another Mac** now asks before removing the saved pairing. Tap **Cancel** to keep trying to reconnect.
 - If CmdPalm’s list of paired devices is damaged, reopening the app no longer deletes the settings your phones keep on the Mac, such as custom keyboards and gestures. Pair a phone again and its settings come back.
 - The CmdPalm menu now tells you when it couldn’t read the list of paired devices. **Remove All** in Settings → Devices clears what’s left, even with no devices paired.
 - Removing a device now disconnects it before anything is saved. If the change can’t be saved, for example because the disk is full, CmdPalm warns you in its menu and in Settings → Devices, and keeps trying. Before, the device could quietly regain access the next time CmdPalm opened. The same goes for turning off a device’s screen mirroring, and for pairing a device again, which turns it off too.

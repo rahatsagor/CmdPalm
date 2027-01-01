@@ -30,6 +30,44 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('OfflineView', () => {
+  async function offline() {
+    connected().drop()
+    const { default: OfflineView } = await import('../src/views/OfflineView.vue')
+    const view = mount(OfflineView, { props: { patience: 0 }, attachTo: document.body })
+    const click = async (label: string) => {
+      const button = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.trim() === label)!
+      button.click()
+      await nextTick()
+    }
+    return { view, click }
+  }
+
+  it('keeps the pairing and automatic retries when switching Macs is cancelled', async () => {
+    const { view, click } = await offline()
+    await click('Pair with another Mac')
+    expect(localStorage.getItem('cmdpalm.token')).toBe('saved')
+    await click('Cancel')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    vi.advanceTimersByTime(2_000)
+    expect(FakeSocket.all).toHaveLength(2)
+    expect(localStorage.getItem('cmdpalm.token')).toBe('saved')
+    view.unmount()
+  })
+
+  it('forgets the pairing and stops retries only after confirmation', async () => {
+    const { view, click } = await offline()
+    await click('Pair with another Mac')
+    expect(conn.state.status).toBe('reconnecting')
+    await click('Forget Mac')
+    expect(localStorage.getItem('cmdpalm.token')).toBeNull()
+    expect(conn.state.status).toBe('idle')
+    vi.advanceTimersByTime(2_000)
+    expect(FakeSocket.all).toHaveLength(1)
+    view.unmount()
+  })
+})
+
 describe('ConnectView', () => {
   it('offers to reconnect after disconnecting from Settings', async () => {
     connected()
